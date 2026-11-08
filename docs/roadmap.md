@@ -82,4 +82,6 @@ Agreed decisions - [decisions.md](decisions.md), layout - [structure.md](structu
      from a client to a worker; `task-grid-gateway-amqp` on amqp-client (after-reply and after-submit, publisher
      confirms, automatic recovery), the id of a request - the hash of its message; url-manager gives the codec of
      `crawler.urlmanager.v1` and the Spring lifecycle (D35).
+   - `[x]` **15c. Typed ids.** `TaskId`, `ClientId`, `ConsumerId`, `ClientTaskId`, `PartitionKey`, `Kind`, `WorkerId` instead of strings in the
+     domain, the engines and the gateways; protocols and the journal format unchanged (D36).
 16. `[ ]` **Later.** Spring Boot starter, more metrics (queue, attempts).

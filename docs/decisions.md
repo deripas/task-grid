@@ -512,3 +512,20 @@ partition. The rules of the pause below still hold, except the one about rejecte
 - url-manager: `FetchTaskCodec` (`protocol`) for both transports, `RabbitRequests` - the Spring lifecycle of
   `AmqpGateway` (stops first), its connection - a clone of the connection factory of Spring Boot
   (`spring.rabbitmq.*`); prefetch - `url-manager.rabbit.prefetch`. Spring AMQP is left only for that factory.
+
+## D36. Typed ids instead of strings
+
+- An id or a key is a record over a string, not a bare `String`: `Map<TaskId, Task>` says what the key is, and
+  the compiler does not let one id stand for another. `toString()` is the value, so logs do not change.
+- `ClientId` and `ConsumerId` (`task`) - a client and one of its consumers: the box of `RequestId`; the client
+  has no `/` (the separator of the key of a box). A node waiting for its callers is a consumer too (`Gateway`,
+  `url-manager.node-id`). `TaskId` (`task`) - the id of a task in the queue, usually the hash of the payload (`TaskId.of`). `ClientTaskId`
+  (`task`) - the id a client gives its request, the third part of `RequestId`; the key of its result in the box,
+  acknowledged by it. The two are different values: requests of several clients with the same payload are one task.
+- `PartitionKey` (`queue`) and `Kind` (`worker`) - the values of the meta keys `partition-key` and `kind`
+  (`of(meta)`, `null` when absent); the meta itself stays `Map<String, String>`. `WorkerId`
+  (`task-grid-worker-remote`) - the stable name of a sidecar. Ids local to one class (sessions and instances of
+  sidecars in the allocator) stay strings.
+- Protocols (proto, AMQP properties) keep strings: adapters translate at their border. `TaskCodec.reply` gets the id
+  of the request on its transport (the correlation id of an AMQP message), so it stays a string.
+- The journal is unchanged: `TaskGridJacksonModule` writes `TaskId`, `ClientId`, `ConsumerId` and `ClientTaskId` as plain strings.

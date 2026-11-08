@@ -31,12 +31,12 @@ the result may arrive at another node than the one that assigned it.
 
 | Term | Meaning |
 |---|---|
-| **Task** | Unit of work: id, payload, meta. The id is the identity of the work - the hash of the payload (`Task.of`): requests with the same payload while the task is in the queue are one task, done once. |
-| **Request** | One ask for a task: `RequestId` (client, consumer, the id the client gave - the key of idempotency and the address of the result) and tags of this requester that come back with the result. |
+| **Task** | Unit of work: id (`TaskId`), payload, meta. The id is the identity of the work - the hash of the payload (`Task.of`): requests with the same payload while the task is in the queue are one task, done once. |
+| **Request** | One ask for a task: `RequestId` (client - `ClientId`, consumer - `ConsumerId`, the id the client gave - `ClientTaskId`, the key of idempotency and the address of the result) and tags of this requester that come back with the result. |
 | **Box** | Client + consumer: where the results of its requests wait in the `Mailbox` until acknowledged; at most a limit of requests not acknowledged. |
 | **Meta** | Small string properties of a task; see [Meta](#meta). |
-| **Kind** | Meta key `kind`. Type of work. Selects the handlers able to execute the task; core does not interpret it. |
-| **Partition key** | Meta key `partition-key` (`TaskQueue.PARTITION_KEY`), optional. Tasks with the same key run one at a time, in order - one partition of the queue, with a pause (`DelayPolicy`) after each result (crawl-delay). For crawling - the host: politeness, for every kind. Not set - the task is independent. |
+| **Kind** | Meta key `kind` (`Kind.of(meta)`). Type of work. Selects the handlers able to execute the task; core does not interpret it. |
+| **Partition key** | Meta key `partition-key` (`TaskQueue.PARTITION_KEY`, `PartitionKey.of(meta)`), optional. Tasks with the same key run one at a time, in order - one partition of the queue, with a pause (`DelayPolicy`) after each result (crawl-delay). For crawling - the host: politeness, for every kind. Not set - the task is independent. |
 | **Affinity key** | Meta key `affinity-key` (`Worker.AFFINITY_KEY`), optional. Attempts with the same key preferably run on the same handler instance (warm connections, caches); not set - any free instance. An optimization of a pool, independent of the partition key: `fetch` sets both to the host, a renderer that starts a browser per page sets only the partition key. |
 | **Attempt** | One execution of a task, numbered from 1. A task has one or more attempts. |
 | **Dispatcher** | Connects a queue to a worker: ready attempts to the worker, results back to the queue, a rejected attempt fails its task. One for all implementations, in core. |
@@ -65,11 +65,11 @@ the result may arrive at another node than the one that assigned it.
 
 | Package | Contents |
 |---|---|
-| `task` | Task, Request, RequestId, Attempt, statuses, results, Blob - pure types |
-| `queue` | `TaskQueue` port (submit, complete; `onReady` - `ReadyCallback` for attempts ready to run; `onResult` - `ResultCallback` for final results on the node where a task finished), `DelayPolicy`, `QueueSettings` |
+| `task` | Task, TaskId, Request, RequestId, ClientId, ConsumerId, ClientTaskId, Attempt, statuses, results, Blob - pure types |
+| `queue` | `TaskQueue` port (submit, complete; `onReady` - `ReadyCallback` for attempts ready to run; `onResult` - `ResultCallback` for final results on the node where a task finished), `DelayPolicy`, `QueueSettings`, `PartitionKey` |
 | `mailbox` | `Mailbox` port (reserve, release, put, subscribe, ack), `Box`, `Reply`, `MailboxSettings` |
 | `gateway` | `Gateway` - the entry of clients (reserve, submit, wait on this node), `TaskCodec` of the application, `Call`, `Submission`; transports - `task-grid-gateway-grpc`, `task-grid-gateway-amqp` |
-| `worker` | `Worker` (assign, `onComplete`), `AttemptCallback`, `Assignment` |
+| `worker` | `Worker` (assign, `onComplete`), `AttemptCallback`, `Assignment`, `Kind` |
 | `dispatch` | `Dispatcher` - connects a queue to a worker |
 | `queue.partition` | `Partition` - event-sourced state machine of the tasks of one partition key and their requests (commands decide a `Step` - `PartitionEvent`s and a final result to deliver first; `apply` changes the state; time is a parameter), `PartitionSnapshot`; shared by the queue engines |
 | `queue.memory` | `MemoryTaskQueue` - single-node engine of partitions: events applied at once, a timer per partition |

@@ -8,6 +8,7 @@ import io.github.deripas.taskgrid.worker.remote.Session;
 import io.github.deripas.taskgrid.worker.remote.SessionChannel;
 import io.github.deripas.taskgrid.worker.remote.SidecarHello;
 import io.github.deripas.taskgrid.worker.remote.Sidecars;
+import io.github.deripas.taskgrid.worker.remote.WorkerId;
 import io.github.deripas.taskgrid.worker.remote.v1.BlobRef;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteRequest;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteResponse;
@@ -40,7 +41,7 @@ class NodeServiceTest {
         }
 
         @Override
-        public CompletionStage<Void> complete(String workerId, AttemptResult result) {
+        public CompletionStage<Void> complete(WorkerId workerId, AttemptResult result) {
             completed.add(result);
             return taken;
         }

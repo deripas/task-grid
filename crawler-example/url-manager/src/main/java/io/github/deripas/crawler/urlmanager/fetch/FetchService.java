@@ -4,8 +4,11 @@ import io.github.deripas.taskgrid.gateway.Call;
 import io.github.deripas.taskgrid.gateway.Gateway;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskResult;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Fetch of one page as a task of task-grid: kind {@value #KIND}, the payload is the request to the fetcher, so the
+ * Fetch of one page as a task of task-grid: kind {@code fetch}, the payload is the request to the fetcher, so the
  * same page asked for by several clients at once is fetched once; partition key - the host, so fetches of a host run
  * one at a time, in order, with a pause; affinity key - the host too, so they go to the same fetcher (its connections
  * to the site stay warm).
@@ -29,7 +32,7 @@ public final class FetchService {
     /**
      * Kind of the tasks: the handler-sidecar of the fetcher is started with {@code KIND=fetch}.
      */
-    public static final String KIND = "fetch";
+    public static final Kind KIND = new Kind("fetch");
 
     private final Gateway gateway;
     private final PageCodec codec;
@@ -43,12 +46,12 @@ public final class FetchService {
      * @param client the box of the client on this node
      */
     public FetchOutcome fetch(
-        String client,
+        ClientId client,
         PageUrl url,
         Duration timeout
     ) throws IOException {
         final Task task = task(url);
-        return switch (gateway.call(client, task.id(), task, timeout).toCompletableFuture().join()) {
+        return switch (gateway.call(client, new ClientTaskId(task.id().value()), task, timeout).toCompletableFuture().join()) {
             case Call.Done done -> outcome(done.result());
             case Call.TimedOut ignored -> {
                 log.info("Fetch timed out: client={} url={} timeout={}", client, url.uri(), timeout);
@@ -67,7 +70,7 @@ public final class FetchService {
      */
     public Task task(PageUrl url) {
         final Map<String, String> meta = new HashMap<>();
-        meta.put(Worker.KIND, KIND);
+        meta.put(Worker.KIND, KIND.value());
         // one fetch of a host at a time, with its crawl-delay; on the same fetcher instance: warm connections
         meta.put(TaskQueue.PARTITION_KEY, url.host());
         meta.put(Worker.AFFINITY_KEY, url.host());

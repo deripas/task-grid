@@ -2,6 +2,7 @@ package io.github.deripas.taskgrid.gateway.amqp;
 
 import io.github.deripas.taskgrid.gateway.TaskCodec;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import lombok.extern.slf4j.Slf4j;
 
 /**
@@ -24,8 +25,8 @@ abstract class Requests {
      */
     abstract void handle(byte[] body, Delivery delivery);
 
-    static String id(byte[] body) {
-        return Blob.of(body).hash();
+    static ClientTaskId id(byte[] body) {
+        return new ClientTaskId(Blob.of(body).hash());
     }
 
     static boolean hasReplyTo(Delivery delivery) {
@@ -39,10 +40,10 @@ abstract class Requests {
     /**
      * The id of the request in its replies: its correlation id, else the hash of the message.
      */
-    static String replyId(Delivery delivery, String id) {
+    static String replyId(Delivery delivery, ClientTaskId id) {
         return delivery.correlationId() != null
             ? delivery.correlationId()
-            : id;
+            : id.value();
     }
 
     /**

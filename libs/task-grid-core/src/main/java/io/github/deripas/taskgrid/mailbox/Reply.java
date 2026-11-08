@@ -1,5 +1,6 @@
 package io.github.deripas.taskgrid.mailbox;
 
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 
 import java.util.Objects;
@@ -9,7 +10,7 @@ import java.util.Objects;
  * may serve several requests).
  */
 public record Reply(
-    String id,
+    ClientTaskId id,
     TaskResult result
 ) {
     public Reply {

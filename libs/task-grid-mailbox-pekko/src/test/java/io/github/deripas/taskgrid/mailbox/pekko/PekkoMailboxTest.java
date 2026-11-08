@@ -8,7 +8,10 @@ import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.mailbox.SupersededException;
 import io.github.deripas.taskgrid.task.Blob;
-import io.github.deripas.taskgrid.task.RequestId;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import org.apache.pekko.actor.testkit.typed.javadsl.ActorTestKit;
@@ -39,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * through its serializer, as between nodes and into a real journal.
  */
 class PekkoMailboxTest {
-    private static final Box BOX = new Box("pagenator", "0");
+    private static final Box BOX = new Box(new ClientId("pagenator"), new ConsumerId("0"));
     private static final Duration WAIT = Duration.ofSeconds(10);
 
     private ActorTestKit testKit;
@@ -58,7 +61,7 @@ class PekkoMailboxTest {
         assertEquals(Reservation.NEW, reserve("b"));
         assertEquals(Reservation.FULL, reserve("c"));
 
-        mailbox.release(BOX.request("b")).toCompletableFuture().join();
+        mailbox.release(BOX.request(new ClientTaskId("b"))).toCompletableFuture().join();
         assertEquals(Reservation.NEW, reserve("c"));
         put("a");
         assertEquals(Reservation.DONE, reserve("a"));
@@ -70,18 +73,18 @@ class PekkoMailboxTest {
         put("a");
         put("b");
         final Recorder recorder = subscribe(1);
-        assertEquals("a", recorder.take().id());
+        assertEquals("a", recorder.take().id().value());
         assertNull(recorder.poll(), "within the demand");
 
         recorder.subscription.join().request(1);
-        assertEquals("b", recorder.take().id());
+        assertEquals("b", recorder.take().id().value());
         put("c");
         assertNull(recorder.poll());
 
-        mailbox.ack(BOX, List.of("a", "b")).toCompletableFuture().join();
+        mailbox.ack(BOX, List.of(new ClientTaskId("a"), new ClientTaskId("b"))).toCompletableFuture().join();
         recorder.subscription.join().cancel();
         final Recorder next = subscribe(Long.MAX_VALUE);
-        assertEquals("c", next.take().id());
+        assertEquals("c", next.take().id().value());
         assertNull(next.poll(), "acknowledged results do not come again");
     }
 
@@ -90,10 +93,10 @@ class PekkoMailboxTest {
         start(new MailboxSettings(10, Duration.ofMinutes(1)));
         put("a");
         final Recorder older = subscribe(Long.MAX_VALUE);
-        assertEquals("a", older.take().id());
+        assertEquals("a", older.take().id().value());
 
         final Recorder newer = subscribe(Long.MAX_VALUE);
-        assertEquals("a", newer.take().id());
+        assertEquals("a", newer.take().id().value());
         assertInstanceOf(SupersededException.class, older.error.orTimeout(WAIT.toSeconds(), TimeUnit.SECONDS).join());
     }
 
@@ -107,14 +110,14 @@ class PekkoMailboxTest {
         put("a");
         reserve("b");
         final Recorder recorder = subscribe(Long.MAX_VALUE);
-        assertEquals("a", recorder.take().id());
+        assertEquals("a", recorder.take().id().value());
 
         ClusterSharding.get(testKit.system()).entityRefFor(BoxEntity.TYPE_KEY, BOX.key()).tell(new BoxEntity.Stop());
 
-        assertEquals("a", recorder.take().id(), "sent again after the restart");
+        assertEquals("a", recorder.take().id().value(), "sent again after the restart");
         assertEquals(Reservation.PENDING, reserve("b"));
         put("b");
-        assertEquals("b", recorder.take().id());
+        assertEquals("b", recorder.take().id().value());
     }
 
     @Test
@@ -136,11 +139,11 @@ class PekkoMailboxTest {
     }
 
     private Reservation reserve(String id) {
-        return mailbox.reserve(BOX.request(id)).toCompletableFuture().join();
+        return mailbox.reserve(BOX.request(new ClientTaskId(id))).toCompletableFuture().join();
     }
 
     private void put(String id) {
-        mailbox.put(new RequestId(BOX.client(), BOX.consumer(), id), result()).toCompletableFuture().join();
+        mailbox.put(BOX.request(new ClientTaskId(id)), result()).toCompletableFuture().join();
     }
 
     private Recorder subscribe(long request) {
@@ -150,7 +153,7 @@ class PekkoMailboxTest {
     }
 
     private static TaskResult result() {
-        return new TaskResult("work", TaskStatus.DONE, Blob.of(new byte[]{1}), null, Map.of("kind", "fetch"));
+        return new TaskResult(new TaskId("work"), TaskStatus.DONE, Blob.of(new byte[]{1}), null, Map.of("kind", "fetch"));
     }
 
     private static Config config() {

@@ -5,7 +5,9 @@ import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.AttemptStatus;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.worker.Assignment;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,12 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class LocalWorkerTest {
     private final List<AttemptResult> results = new ArrayList<>();
-    private final Map<String, Handler> handlers = Map.of(
-        "echo", attempt -> attempt.task().payload(),
-        "invalid", attempt -> {
+    private final Map<Kind, Handler> handlers = Map.of(
+        new Kind("echo"), attempt -> attempt.task().payload(),
+        new Kind("invalid"), attempt -> {
             throw new IllegalArgumentException("bad input");
         },
-        "flaky", attempt -> {
+        new Kind("flaky"), attempt -> {
             throw new RetryableException("connection reset");
         });
     private final LocalWorker worker = new LocalWorker(handlers, Runnable::run);
@@ -62,7 +64,7 @@ class LocalWorkerTest {
 
     @Test
     void rejectsWithoutKindOrHandler() {
-        final Attempt noKind = new Attempt(new Task("t", Blob.of(new byte[0]), Map.of()), 1);
+        final Attempt noKind = new Attempt(new Task(new TaskId("t"), Blob.of(new byte[0]), Map.of()), 1);
         assertEquals(new Assignment.Rejected("no kind in task meta"), assign(noKind));
         assertEquals(new Assignment.Rejected("no handler for kind render"), assign(attempt("render")));
         assertEquals(List.of(), results);
@@ -82,6 +84,6 @@ class LocalWorkerTest {
     }
 
     private static Attempt attempt(String kind) {
-        return new Attempt(new Task("t", Blob.of(new byte[]{42}), Map.of(Worker.KIND, kind)), 1);
+        return new Attempt(new Task(new TaskId("t"), Blob.of(new byte[]{42}), Map.of(Worker.KIND, kind)), 1);
     }
 }

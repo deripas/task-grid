@@ -9,6 +9,7 @@ import io.github.deripas.taskgrid.task.AttemptStatus;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.worker.Assignment;
 import io.github.deripas.taskgrid.worker.AttemptCallback;
 import io.github.deripas.taskgrid.worker.Worker;
@@ -77,7 +78,7 @@ class DispatcherTest {
     }
 
     private static Attempt attempt() {
-        return new Attempt(new Task("t", Blob.of(new byte[0]), Map.of(Worker.KIND, "fetch")), 1);
+        return new Attempt(new Task(new TaskId("t"), Blob.of(new byte[0]), Map.of(Worker.KIND, "fetch")), 1);
     }
 
     private static final class FakeQueue implements TaskQueue {

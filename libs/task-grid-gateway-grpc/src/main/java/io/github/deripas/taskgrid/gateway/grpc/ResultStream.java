@@ -87,7 +87,7 @@ final class ResultStream implements Flow.Subscriber<Reply> {
     private void send(Reply reply) {
         final byte[] payload;
         try {
-            payload = codec.reply(reply.id(), reply.result());
+            payload = codec.reply(reply.id().value(), reply.result());
         } catch (RuntimeException e) {
             log.error("Reply not made, the stream of {} ends: request={}", box, reply.id(), e);
             subscription.cancel();
@@ -98,7 +98,7 @@ final class ResultStream implements Flow.Subscriber<Reply> {
             if (done) {
                 return;
             }
-            stream.onNext(Result.newBuilder().setId(reply.id()).setPayload(ByteString.copyFrom(payload)).build());
+            stream.onNext(Result.newBuilder().setId(reply.id().value()).setPayload(ByteString.copyFrom(payload)).build());
         }
         waitingForReady.set(true);
         if (stream.isReady()) {

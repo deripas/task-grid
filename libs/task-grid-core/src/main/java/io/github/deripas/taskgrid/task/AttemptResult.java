@@ -13,7 +13,7 @@ import java.util.Objects;
  * @param error   description of the failure when not {@link AttemptStatus#DONE}, otherwise {@code null}
  */
 public record AttemptResult(
-    String taskId,
+    TaskId taskId,
     int attempt,
     Map<String, String> meta,
     AttemptStatus status,

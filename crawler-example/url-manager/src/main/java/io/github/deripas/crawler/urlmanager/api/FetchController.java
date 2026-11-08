@@ -5,6 +5,7 @@ import io.github.deripas.crawler.urlmanager.fetch.FetchService;
 import io.github.deripas.crawler.urlmanager.fetch.InvalidUrlException;
 import io.github.deripas.crawler.urlmanager.fetch.Page;
 import io.github.deripas.crawler.urlmanager.fetch.PageUrl;
+import io.github.deripas.taskgrid.task.ClientId;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -38,7 +39,7 @@ public final class FetchController {
     /**
      * The client waiting on this node: its box in the mailbox.
      */
-    static final String CLIENT = "rest";
+    static final ClientId CLIENT = new ClientId("rest");
 
     private final FetchService service;
     private final Duration defaultTimeout;

@@ -21,9 +21,9 @@ public interface DelayPolicy {
     /**
      * Zero or negative - no pause.
      *
-     * @param key partition key of the task
+     * @param key of the partition of the task
      */
-    Duration after(String key, AttemptResult result);
+    Duration after(PartitionKey key, AttemptResult result);
 
     /**
      * The same pause for every key and result.

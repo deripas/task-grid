@@ -20,5 +20,5 @@ public interface Sidecars {
      * or through another node. Completes when the result
      * is taken (a persistent queue - in its journal): the sidecar may forget it then, otherwise it sends it again.
      */
-    CompletionStage<Void> complete(String workerId, AttemptResult result);
+    CompletionStage<Void> complete(WorkerId workerId, AttemptResult result);
 }

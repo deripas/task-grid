@@ -1,6 +1,7 @@
 package io.github.deripas.taskgrid.queue.partition;
 
 import io.github.deripas.taskgrid.queue.DelayPolicy;
+import io.github.deripas.taskgrid.queue.PartitionKey;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.partition.PartitionEvent.Ended;
@@ -15,6 +16,7 @@ import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import lombok.extern.slf4j.Slf4j;
@@ -47,33 +49,33 @@ public final class Partition {
     /**
      * {@code null} - a partition of one independent task: no pauses.
      */
-    private final String key;
+    private final PartitionKey key;
     private final QueueSettings settings;
     private final DelayPolicy delay;
     /**
      * Tasks waiting and in progress, by id.
      */
-    private final Map<String, Task> tasks = new HashMap<>();
+    private final Map<TaskId, Task> tasks = new HashMap<>();
     /**
      * Requests of each task in {@link #tasks}, in the order they came.
      */
-    private final Map<String, List<Request>> requests = new HashMap<>();
+    private final Map<TaskId, List<Request>> requests = new HashMap<>();
     /**
      * Task of each request in the partition.
      */
-    private final Map<RequestId, String> owners = new HashMap<>();
-    private final Deque<String> waiting = new ArrayDeque<>();
+    private final Map<RequestId, TaskId> owners = new HashMap<>();
+    private final Deque<TaskId> waiting = new ArrayDeque<>();
     /**
      * The task in progress ({@link #running}) or retrying after the pause; {@code null} - none.
      */
-    private String current;
+    private TaskId current;
     private int attempt;
     private boolean running;
     private long deadline;
     private long resumeAt;
 
     public Partition(
-        String key,
+        PartitionKey key,
         QueueSettings settings,
         DelayPolicy delay
     ) {
@@ -86,7 +88,7 @@ public final class Partition {
      * The partition as it was at the snapshot.
      */
     public static Partition restore(
-        String key,
+        PartitionKey key,
         QueueSettings settings,
         DelayPolicy delay,
         PartitionSnapshot snapshot
@@ -122,7 +124,7 @@ public final class Partition {
         if (known != null && !known.payload().hash().equals(task.payload().hash())) {
             throw new IllegalArgumentException("task id is taken by another payload: " + task.id());
         }
-        final String owner = owners.get(request.id());
+        final TaskId owner = owners.get(request.id());
         if (owner != null) {
             if (owner.equals(task.id())) {
                 return List.of();
@@ -135,7 +137,7 @@ public final class Partition {
         final List<PartitionEvent> events = new ArrayList<>(2);
         events.add(new Submitted(task, request));
         if (!running && current == null && now >= resumeAt) {
-            final String head = waiting.isEmpty()
+            final TaskId head = waiting.isEmpty()
                 ? task.id()
                 : waiting.peekFirst();
             events.add(start(head, 1, now));
@@ -247,18 +249,18 @@ public final class Partition {
     }
 
     private void add(Work work) {
-        final String id = work.task().id();
+        final TaskId id = work.task().id();
         tasks.put(id, work.task());
         requests.put(id, new ArrayList<>(work.requests()));
         work.requests().forEach(request -> owners.put(request.id(), id));
     }
 
-    private Work work(String taskId) {
+    private Work work(TaskId taskId) {
         return new Work(tasks.get(taskId), requests.get(taskId));
     }
 
     private Started start(
-        String taskId,
+        TaskId taskId,
         int number,
         long now
     ) {

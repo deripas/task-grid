@@ -10,6 +10,7 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.worker.local.Handler;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 
@@ -58,7 +59,7 @@ public final class LocalFetch implements AutoCloseable {
         Dispatcher.connect(queue, new LocalWorker(Map.of(FetchService.KIND, recording), executor));
         final MemoryMailbox mailbox = new MemoryMailbox(new MailboxSettings(boxLimit, Duration.ofMinutes(1)), Clock.systemUTC());
         queue.onResult(new MailboxSink(mailbox));
-        this.service = new FetchService(new Gateway(queue, mailbox, "node-1"), new PageCodec() {
+        this.service = new FetchService(new Gateway(queue, mailbox, new ConsumerId("node-1")), new PageCodec() {
             @Override
             public byte[] request(PageUrl url) {
                 return url.uri().toString().getBytes(StandardCharsets.UTF_8);

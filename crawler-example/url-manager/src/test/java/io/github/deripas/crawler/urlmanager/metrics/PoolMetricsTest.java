@@ -3,6 +3,7 @@ package io.github.deripas.crawler.urlmanager.metrics;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.remote.RemoteSettings;
 import io.github.deripas.taskgrid.worker.remote.RemoteWorker;
@@ -32,7 +33,7 @@ class PoolMetricsTest {
     @Test
     void newKindGetsItsGauges() throws InterruptedException {
         metrics.bindTo(registry);
-        worker.assign(new Attempt(new Task("t", Blob.of(new byte[0]), Map.of(Worker.KIND, "fetch")), 1));
+        worker.assign(new Attempt(new Task(new TaskId("t"), Blob.of(new byte[0]), Map.of(Worker.KIND, "fetch")), 1));
         // load is refreshed on the tick of the worker
         for (int i = 0; i < 500 && worker.load().isEmpty(); i++) {
             Thread.sleep(10);

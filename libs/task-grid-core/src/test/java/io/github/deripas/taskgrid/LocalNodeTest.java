@@ -7,11 +7,15 @@ import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.Handler;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
@@ -53,9 +57,9 @@ class LocalNodeTest {
     private final AtomicInteger maxRunningPerKey = new AtomicInteger();
     private final Map<String, AtomicInteger> flakyCalls = new ConcurrentHashMap<>();
 
-    private final Map<String, Handler> handlers = Map.of(
-        "echo", this::echo,
-        "flaky", attempt -> {
+    private final Map<Kind, Handler> handlers = Map.of(
+        new Kind("echo"), this::echo,
+        new Kind("flaky"), attempt -> {
             if (flakyCalls.computeIfAbsent(name(attempt), id -> new AtomicInteger()).incrementAndGet() < 3) {
                 throw new RetryableException("connection reset");
             }
@@ -66,7 +70,7 @@ class LocalNodeTest {
     @BeforeEach
     void connect() {
         queue.onResult((result, requests) -> {
-            requests.forEach(request -> result(request.id().id()).complete(result));
+            requests.forEach(request -> result(request.id().id().value()).complete(result));
             return CompletableFuture.completedFuture(null);
         });
         Dispatcher.connect(queue, new LocalWorker(handlers, executor));
@@ -153,7 +157,7 @@ class LocalNodeTest {
     }
 
     private void submit(String id, Map<String, String> meta) {
-        final Request request = Request.of(new RequestId("test", "0", id));
+        final Request request = Request.of(new RequestId(new ClientId("test"), new ConsumerId("0"), new ClientTaskId(id)));
         queue.submit(Task.of(Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta), request).toCompletableFuture().join();
     }
 

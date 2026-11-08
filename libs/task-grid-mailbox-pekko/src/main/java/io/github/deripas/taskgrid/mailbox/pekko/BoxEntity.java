@@ -4,6 +4,7 @@ import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import org.apache.pekko.Done;
 import org.apache.pekko.actor.CoordinatedShutdown;
@@ -56,26 +57,26 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     }
 
     record Reserve(
-        String id,
+        ClientTaskId id,
         ActorRef<StatusReply<Reservation>> replyTo
     ) implements Command {
     }
 
     record Release(
-        String id,
+        ClientTaskId id,
         ActorRef<StatusReply<Done>> replyTo
     ) implements Command {
     }
 
     record Put(
-        String id,
+        ClientTaskId id,
         TaskResult result,
         ActorRef<StatusReply<Done>> replyTo
     ) implements Command {
     }
 
     record Ack(
-        List<String> ids,
+        List<ClientTaskId> ids,
         ActorRef<StatusReply<Done>> replyTo
     ) implements Command {
     }
@@ -129,25 +130,25 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     }
 
     record Reserved(
-        String id,
+        ClientTaskId id,
         long expiresAt
     ) implements Event {
     }
 
-    record Released(String id) implements Event {
+    record Released(ClientTaskId id) implements Event {
     }
 
     record Stored(
-        String id,
+        ClientTaskId id,
         TaskResult result,
         long expiresAt
     ) implements Event {
     }
 
-    record Acked(List<String> ids) implements Event {
+    record Acked(List<ClientTaskId> ids) implements Event {
     }
 
-    record Expired(List<String> ids) implements Event {
+    record Expired(List<ClientTaskId> ids) implements Event {
     }
 
     /**
@@ -163,7 +164,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
      * A reservation ({@code result} is {@code null}) or a result waiting for its acknowledgement.
      */
     record Entry(
-        String id,
+        ClientTaskId id,
         TaskResult result,
         long expiresAt
     ) {
@@ -195,7 +196,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     /**
      * Ids of the results sent to the subscriber.
      */
-    private final Set<String> sent = new HashSet<>();
+    private final Set<ClientTaskId> sent = new HashSet<>();
     private long demand;
 
     private BoxEntity(
@@ -360,8 +361,8 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     }
 
     private Effect<Event, State> ack(State state, Ack ack) {
-        final List<String> ids = new ArrayList<>();
-        for (String id : ack.ids()) {
+        final List<ClientTaskId> ids = new ArrayList<>();
+        for (ClientTaskId id : ack.ids()) {
             final Entry entry = state.entries.get(id);
             if (entry != null && entry.result() != null) {
                 ids.add(id);
@@ -403,7 +404,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     }
 
     private Effect<Event, State> expire(State state, Expire expire) {
-        final List<String> ids = state.expired(now());
+        final List<ClientTaskId> ids = state.expired(now());
         if (ids.isEmpty()) {
             settle(state);
             return Effect().none();
@@ -478,7 +479,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
      * Requests of the box by id, in the order of their last change; mutable, changed only by events.
      */
     static final class State {
-        private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>();
+        private final LinkedHashMap<ClientTaskId, Entry> entries = new LinkedHashMap<>();
 
         void apply(Event event) {
             switch (event) {
@@ -490,7 +491,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
             }
         }
 
-        Entry live(String id, long now) {
+        Entry live(ClientTaskId id, long now) {
             final Entry entry = entries.get(id);
             return entry == null || entry.expiresAt() <= now
                 ? null
@@ -501,7 +502,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
             return entries.values().stream().filter(entry -> entry.expiresAt() > now).count();
         }
 
-        List<String> expired(long now) {
+        List<ClientTaskId> expired(long now) {
             return entries.values().stream().filter(entry -> entry.expiresAt() <= now).map(Entry::id).toList();
         }
 

@@ -6,6 +6,7 @@ import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.mailbox.SupersededException;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.TaskResult;
 
@@ -40,7 +41,7 @@ public final class MemoryMailbox implements Mailbox {
     /**
      * Requests of all boxes in the order of their last change, which is also the order of expiry.
      */
-    private final LinkedHashMap<Key, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashMap<RequestId, Entry> entries = new LinkedHashMap<>();
 
     public MemoryMailbox(MailboxSettings settings, Clock clock) {
         this.settings = settings;
@@ -118,12 +119,12 @@ public final class MemoryMailbox implements Mailbox {
     }
 
     @Override
-    public CompletionStage<Void> ack(Box box, Collection<String> ids) {
+    public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
         synchronized (lock) {
             evictExpired(clock.instant());
             final BoxState state = boxes.get(box);
             if (state != null) {
-                for (String id : ids) {
+                for (ClientTaskId id : ids) {
                     final Entry entry = state.entries.get(id);
                     if (entry != null && entry.result() != null) {
                         remove(box, state, id);
@@ -139,25 +140,25 @@ public final class MemoryMailbox implements Mailbox {
      */
     private BoxState change(
         Box box,
-        String id,
+        ClientTaskId id,
         Entry entry
     ) {
         final BoxState state = boxes.computeIfAbsent(box, b -> new BoxState());
         state.entries.remove(id);
         state.entries.put(id, entry);
-        final Key key = new Key(box, id);
-        entries.remove(key);
-        entries.put(key, entry);
+        final RequestId request = box.request(id);
+        entries.remove(request);
+        entries.put(request, entry);
         return state;
     }
 
     private void remove(
         Box box,
         BoxState state,
-        String id
+        ClientTaskId id
     ) {
         state.entries.remove(id);
-        entries.remove(new Key(box, id));
+        entries.remove(box.request(id));
         if (state.subscription != null) {
             state.subscription.sent.remove(id);
         }
@@ -165,20 +166,20 @@ public final class MemoryMailbox implements Mailbox {
     }
 
     private void evictExpired(Instant now) {
-        final Iterator<Map.Entry<Key, Entry>> it = entries.entrySet().iterator();
+        final Iterator<Map.Entry<RequestId, Entry>> it = entries.entrySet().iterator();
         while (it.hasNext()) {
-            final Map.Entry<Key, Entry> next = it.next();
+            final Map.Entry<RequestId, Entry> next = it.next();
             if (next.getValue().expiresAt().isAfter(now)) {
                 return;
             }
             it.remove();
-            final Key key = next.getKey();
-            final BoxState state = boxes.get(key.box());
-            state.entries.remove(key.id());
+            final RequestId request = next.getKey();
+            final BoxState state = boxes.get(Box.of(request));
+            state.entries.remove(request.id());
             if (state.subscription != null) {
-                state.subscription.sent.remove(key.id());
+                state.subscription.sent.remove(request.id());
             }
-            forgetIfIdle(key.box(), state);
+            forgetIfIdle(Box.of(request), state);
         }
     }
 
@@ -192,7 +193,7 @@ public final class MemoryMailbox implements Mailbox {
      * Requests of a box by their ids, in the order of their last change, and its subscription; guarded by the lock.
      */
     private static final class BoxState {
-        private final LinkedHashMap<String, Entry> entries = new LinkedHashMap<>();
+        private final LinkedHashMap<ClientTaskId, Entry> entries = new LinkedHashMap<>();
         private Subscription subscription;
     }
 
@@ -202,12 +203,6 @@ public final class MemoryMailbox implements Mailbox {
     private record Entry(
         TaskResult result,
         Instant expiresAt
-    ) {
-    }
-
-    private record Key(
-        Box box,
-        String id
     ) {
     }
 
@@ -222,7 +217,7 @@ public final class MemoryMailbox implements Mailbox {
         /**
          * Ids of the replies sent by this subscription; the next subscription sends them again unless acknowledged.
          */
-        private final Set<String> sent = new HashSet<>();
+        private final Set<ClientTaskId> sent = new HashSet<>();
         private long demand;
         private Throwable error;
         private boolean terminated;
@@ -302,7 +297,7 @@ public final class MemoryMailbox implements Mailbox {
             if (state == null || state.subscription != this) {
                 return;
             }
-            for (Map.Entry<String, Entry> next : state.entries.entrySet()) {
+            for (Map.Entry<ClientTaskId, Entry> next : state.entries.entrySet()) {
                 if (demand == 0) {
                     return;
                 }

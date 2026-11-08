@@ -12,6 +12,9 @@ import io.github.deripas.taskgrid.gateway.grpc.v1.SubmitRequest;
 import io.github.deripas.taskgrid.gateway.grpc.v1.SubscribeRequest;
 import io.github.deripas.taskgrid.gateway.grpc.v1.TaskGatewayGrpc;
 import io.github.deripas.taskgrid.mailbox.Box;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
 import io.grpc.Status;
@@ -20,6 +23,7 @@ import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -39,7 +43,8 @@ public final class GatewayService extends TaskGatewayGrpc.TaskGatewayImplBase {
     public void submit(SubmitRequest request, StreamObserver<SubmitReply> response) {
         final RequestId id;
         try {
-            id = new RequestId(request.getClient(), request.getConsumer(), request.getId());
+            final Box box = new Box(new ClientId(request.getClient()), new ConsumerId(request.getConsumer()));
+            id = box.request(new ClientTaskId(request.getId()));
         } catch (IllegalArgumentException e) {
             response.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
             return;
@@ -73,7 +78,7 @@ public final class GatewayService extends TaskGatewayGrpc.TaskGatewayImplBase {
     public void subscribe(SubscribeRequest request, StreamObserver<Result> response) {
         final Box box;
         try {
-            box = new Box(request.getClient(), request.getConsumer());
+            box = new Box(new ClientId(request.getClient()), new ConsumerId(request.getConsumer()));
         } catch (IllegalArgumentException e) {
             response.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
             return;
@@ -92,13 +97,15 @@ public final class GatewayService extends TaskGatewayGrpc.TaskGatewayImplBase {
             @Override
             public void onNext(AckRequest request) {
                 final Box box;
+                final List<ClientTaskId> ids;
                 try {
-                    box = new Box(request.getClient(), request.getConsumer());
+                    box = new Box(new ClientId(request.getClient()), new ConsumerId(request.getConsumer()));
+                    ids = request.getIdsList().stream().map(ClientTaskId::new).toList();
                 } catch (IllegalArgumentException e) {
-                    log.debug("Ack of a bad box ignored: {}", e.getMessage());
+                    log.debug("Ack of a bad box or id ignored: {}", e.getMessage());
                     return;
                 }
-                final CompletableFuture<Void> ack = gateway.ack(box, request.getIdsList()).toCompletableFuture();
+                final CompletableFuture<Void> ack = gateway.ack(box, ids).toCompletableFuture();
                 acks = CompletableFuture.allOf(acks, ack);
             }
 

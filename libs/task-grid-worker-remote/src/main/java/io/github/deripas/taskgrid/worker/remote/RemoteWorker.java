@@ -5,6 +5,7 @@ import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.worker.Assignment;
 import io.github.deripas.taskgrid.worker.AttemptCallback;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import lombok.extern.slf4j.Slf4j;
 
@@ -38,8 +39,8 @@ public final class RemoteWorker implements Worker, Sidecars, AutoCloseable {
     private final ScheduledExecutorService engine;
     private final List<AttemptCallback> callbacks = new CopyOnWriteArrayList<>();
     // engine thread only
-    private final Map<String, Allocator> allocators = new HashMap<>();
-    private volatile Map<String, Load> load = Map.of();
+    private final Map<Kind, Allocator> allocators = new HashMap<>();
+    private volatile Map<Kind, Load> load = Map.of();
 
     public RemoteWorker(RemoteSettings settings, Clock clock) {
         this.settings = settings;
@@ -51,7 +52,7 @@ public final class RemoteWorker implements Worker, Sidecars, AutoCloseable {
 
     @Override
     public CompletionStage<Assignment> assign(Attempt attempt) {
-        final String kind = attempt.task().meta().get(KIND);
+        final Kind kind = Kind.of(attempt.task().meta());
         if (kind == null) {
             return CompletableFuture.completedFuture(new Assignment.Rejected("no kind in task meta"));
         }
@@ -78,14 +79,14 @@ public final class RemoteWorker implements Worker, Sidecars, AutoCloseable {
     /**
      * Load by kind as of the last tick: kinds that ever had sessions or attempts on this node.
      */
-    public Map<String, Load> load() {
+    public Map<Kind, Load> load() {
         return load;
     }
 
     @Override
     public Session connect(SidecarHello hello, SessionChannel channel) {
         final String sessionId = UUID.randomUUID().toString();
-        final String kind = hello.kind();
+        final Kind kind = hello.kind();
         if (!post(() -> allocator(kind).join(sessionId, hello, channel, now()))) {
             channel.close();
         }
@@ -116,7 +117,7 @@ public final class RemoteWorker implements Worker, Sidecars, AutoCloseable {
      * Completes when every callback has taken the result; after stop - fails, the sidecar sends it to another node.
      */
     @Override
-    public CompletionStage<Void> complete(String workerId, AttemptResult result) {
+    public CompletionStage<Void> complete(WorkerId workerId, AttemptResult result) {
         final CompletableFuture<Void> taken = new CompletableFuture<>();
         final boolean posted = post(() -> {
             allocators.values().forEach(a -> a.completed(workerId, result.taskId(), result.attempt()));
@@ -156,12 +157,12 @@ public final class RemoteWorker implements Worker, Sidecars, AutoCloseable {
     private void tick() {
         final long now = now();
         allocators.values().forEach(a -> a.tick(now));
-        final Map<String, Load> snapshot = new HashMap<>();
+        final Map<Kind, Load> snapshot = new HashMap<>();
         allocators.forEach((kind, allocator) -> snapshot.put(kind, allocator.load()));
         load = Map.copyOf(snapshot);
     }
 
-    private Allocator allocator(String kind) {
+    private Allocator allocator(Kind kind) {
         return allocators.computeIfAbsent(kind, k -> new Allocator(k, settings, this::report));
     }
 

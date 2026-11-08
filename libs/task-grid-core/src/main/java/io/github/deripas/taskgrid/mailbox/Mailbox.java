@@ -1,5 +1,6 @@
 package io.github.deripas.taskgrid.mailbox;
 
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.TaskResult;
 
@@ -47,5 +48,5 @@ public interface Mailbox {
     /**
      * Removes the replies to the requests from the box; unknown ids (acknowledged before, expired) are ignored.
      */
-    CompletionStage<Void> ack(Box box, Collection<String> ids);
+    CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids);
 }

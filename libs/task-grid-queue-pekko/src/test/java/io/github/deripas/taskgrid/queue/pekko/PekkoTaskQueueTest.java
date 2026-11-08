@@ -10,11 +10,16 @@ import io.github.deripas.taskgrid.queue.partition.PartitionSnapshot;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 import org.apache.pekko.actor.testkit.typed.javadsl.ActorTestKit;
@@ -84,7 +89,7 @@ class PekkoTaskQueueTest {
         submit(task("a2", "a.com"));
         submit(task("b1", "b.com"));
 
-        assertEquals(Set.of("a1", "b1"), Set.of(take().task().id(), take().task().id()));
+        assertEquals(Set.of("a1", "b1"), Set.of(take().task().id().value(), take().task().id().value()));
         assertTrue(ready.poll(200, TimeUnit.MILLISECONDS) == null, "a2 waits for a1");
 
         queue.complete(AttemptResult.done(new Attempt(task("a1", "a.com"), 1), Blob.of(new byte[]{1})));
@@ -92,7 +97,7 @@ class PekkoTaskQueueTest {
         final Attempt a2 = take();
         final long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - finished);
 
-        assertEquals("a2", a2.task().id());
+        assertEquals("a2", a2.task().id().value());
         assertTrue(waited >= PAUSE.toMillis() - 20, "a2 after " + waited + " ms");
         assertEquals(TaskStatus.DONE, result("a1").status());
     }
@@ -103,8 +108,9 @@ class PekkoTaskQueueTest {
         submit(task("t", "a.com"));
         submit(task("t", "a.com"));
 
-        final CompletionException error = assertThrows(CompletionException.class, () -> queue.submit(
-            new Task("t", Blob.of(new byte[]{9}), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("x")).toCompletableFuture().join());
+        final Task other = new Task(new TaskId("t"), Blob.of(new byte[]{9}), Map.of(TaskQueue.PARTITION_KEY, "a.com"));
+        final CompletionException error = assertThrows(CompletionException.class,
+            () -> queue.submit(other, request("x")).toCompletableFuture().join());
         assertInstanceOf(IllegalArgumentException.class, error.getCause());
     }
 
@@ -197,12 +203,12 @@ class PekkoTaskQueueTest {
         queue.complete(AttemptResult.done(a1, Blob.of(new byte[]{1})));
         assertEquals(TaskStatus.DONE, result("a1").status());
         final Attempt a2 = take();
-        assertEquals("a2", a2.task().id());
+        assertEquals("a2", a2.task().id().value());
 
         restart("a.com");
         queue.complete(AttemptResult.done(a2, Blob.of(new byte[]{2})));
         assertEquals(TaskStatus.DONE, result("a2").status());
-        assertEquals("a3", take().task().id());
+        assertEquals("a3", take().task().id().value());
     }
 
     /**
@@ -214,7 +220,7 @@ class PekkoTaskQueueTest {
         submit(task("a1", "a.com"));
         queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
         result("a1");
-        final String entity = PartitionEntity.entityId("-", Map.of(TaskQueue.PARTITION_KEY, "a.com"));
+        final String entity = PartitionEntity.entityId(new TaskId("-"), Map.of(TaskQueue.PARTITION_KEY, "a.com"));
 
         Thread.sleep(IDLE.toMillis() / 2);
         assertTrue(entities().contains(entity), "still there within the idle timeout");
@@ -249,9 +255,9 @@ class PekkoTaskQueueTest {
         final Map<String, ConcurrentLinkedQueue<String>> order = new ConcurrentHashMap<>();
         final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         try {
-            Dispatcher.connect(queue, new LocalWorker(Map.of("echo", attempt -> {
+            Dispatcher.connect(queue, new LocalWorker(Map.of(new Kind("echo"), attempt -> {
                 order.computeIfAbsent(attempt.task().meta().get(TaskQueue.PARTITION_KEY), k -> new ConcurrentLinkedQueue<>())
-                    .add(attempt.task().id());
+                    .add(attempt.task().id().value());
                 return attempt.task().payload();
             }), executor));
             final Map<String, List<String>> submitted = new HashMap<>();
@@ -260,7 +266,7 @@ class PekkoTaskQueueTest {
                 final String key = "key-" + (i % 6);
                 final String id = "task-" + i;
                 final Map<String, String> meta = Map.of(Worker.KIND, "echo", TaskQueue.PARTITION_KEY, key);
-                submit(new Task(id, Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta));
+                submit(new Task(new TaskId(id), Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta));
                 submitted.computeIfAbsent(key, k -> new ArrayList<>()).add(id);
                 ids.add(id);
             }
@@ -278,7 +284,7 @@ class PekkoTaskQueueTest {
         queue = PekkoTaskQueue.start(testKit.system(), settings, delay);
         queue.onReady(ready::add);
         queue.onResult((result, requests) -> {
-            requests.forEach(request -> future(request.id().id()).complete(result));
+            requests.forEach(request -> future(request.id().id().value()).complete(result));
             return CompletableFuture.completedFuture(null);
         });
         final Cluster cluster = Cluster.get(testKit.system());
@@ -290,7 +296,7 @@ class PekkoTaskQueueTest {
      */
     private void restart(String key) throws InterruptedException {
         ClusterSharding.get(testKit.system())
-            .entityRefFor(PartitionEntity.TYPE_KEY, PartitionEntity.entityId("-", Map.of(TaskQueue.PARTITION_KEY, key)))
+            .entityRefFor(PartitionEntity.TYPE_KEY, PartitionEntity.entityId(new TaskId("-"), Map.of(TaskQueue.PARTITION_KEY, key)))
             .tell(new PartitionEntity.Stop());
         Thread.sleep(300);
     }
@@ -304,7 +310,7 @@ class PekkoTaskQueueTest {
     }
 
     private void submit(Task task) {
-        queue.submit(task, request(task.id())).toCompletableFuture().join();
+        queue.submit(task, request(task.id().value())).toCompletableFuture().join();
     }
 
     private Attempt take() throws InterruptedException {
@@ -325,14 +331,14 @@ class PekkoTaskQueueTest {
     }
 
     private static Request request(String id) {
-        return Request.of(new RequestId("test", "0", id));
+        return Request.of(new RequestId(new ClientId("test"), new ConsumerId("0"), new ClientTaskId(id)));
     }
 
     private static Task task(String id, String key) {
         final Map<String, String> meta = key == null
             ? Map.of()
             : Map.of(TaskQueue.PARTITION_KEY, key);
-        return new Task(id, Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta);
+        return new Task(new TaskId(id), Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta);
     }
 
     private static Config config() {

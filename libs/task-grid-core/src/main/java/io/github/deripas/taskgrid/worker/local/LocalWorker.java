@@ -4,6 +4,7 @@ import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.worker.Assignment;
 import io.github.deripas.taskgrid.worker.AttemptCallback;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import lombok.extern.slf4j.Slf4j;
 
@@ -21,21 +22,21 @@ import java.util.concurrent.RejectedExecutionException;
  */
 @Slf4j
 public final class LocalWorker implements Worker {
-    private final Map<String, Handler> handlers;
+    private final Map<Kind, Handler> handlers;
     private final Executor executor;
     private final List<AttemptCallback> callbacks = new CopyOnWriteArrayList<>();
 
     /**
      * @param handlers by kind
      */
-    public LocalWorker(Map<String, Handler> handlers, Executor executor) {
+    public LocalWorker(Map<Kind, Handler> handlers, Executor executor) {
         this.handlers = Map.copyOf(handlers);
         this.executor = executor;
     }
 
     @Override
     public CompletionStage<Assignment> assign(Attempt attempt) {
-        final String kind = attempt.task().meta().get(KIND);
+        final Kind kind = Kind.of(attempt.task().meta());
         if (kind == null) {
             return rejected("no " + KIND + " in task meta");
         }

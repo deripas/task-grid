@@ -5,7 +5,9 @@ import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.AttemptStatus;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.worker.Assignment;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +34,7 @@ class AllocatorTest {
     private static final long REJOIN = SETTINGS.rejoinTimeout().toMillis();
 
     private final List<AttemptResult> retried = new ArrayList<>();
-    private final Allocator allocator = new Allocator("k", SETTINGS, result -> {
+    private final Allocator allocator = new Allocator(new Kind("k"), SETTINGS, result -> {
         retried.add(result);
         return CompletableFuture.completedFuture(null);
     });
@@ -163,7 +165,7 @@ class AllocatorTest {
         assign(null);
         assign(null);
         s.credit(2, 1);
-        allocator.completed("w1", "t1", 1);
+        allocator.completed(new WorkerId("w1"), new TaskId("t1"), 1);
 
         allocator.leave(s.channel.sessionId, "broken", T0);
         allocator.tick(T0 + REJOIN);
@@ -188,7 +190,7 @@ class AllocatorTest {
         join("w1", 1);
         allocator.tick(T0 + REJOIN + 1);
         assertEquals(new Load(0, 1, 1), allocator.load());
-        allocator.completed("w1", "t1", 1);
+        allocator.completed(new WorkerId("w1"), new TaskId("t1"), 1);
         assertEquals(new Load(0, 0, 1), allocator.load());
     }
 
@@ -235,7 +237,7 @@ class AllocatorTest {
         assertFalse(draining.channel.closed);
         assertEquals(1, allocator.sessions());
 
-        allocator.completed("w1", "t1", 1);
+        allocator.completed(new WorkerId("w1"), new TaskId("t1"), 1);
         assertTrue(draining.channel.closed);
         assertEquals(0, allocator.sessions());
         assertTrue(retried.isEmpty(), "nothing to retry: " + retried);
@@ -261,7 +263,7 @@ class AllocatorTest {
         assertEquals(1, allocator.sessions());
         assertTrue(retried.isEmpty(), "the attempt stays in progress: " + retried);
 
-        allocator.completed("w1", "t1", 1); // received in the old session, completed in the new one
+        allocator.completed(new WorkerId("w1"), new TaskId("t1"), 1); // received in the old session, completed in the new one
         assertEquals(new Load(0, 0, 1), allocator.load());
     }
 
@@ -270,7 +272,7 @@ class AllocatorTest {
         final Sidecar s = join("w1", 1);
         assign(null);
         s.credit(1, 1);
-        allocator.completed("w1", "t1", 2);
+        allocator.completed(new WorkerId("w1"), new TaskId("t1"), 2);
 
         assertEquals(new Load(0, 1, 1), allocator.load());
     }
@@ -317,7 +319,7 @@ class AllocatorTest {
         a.credit(2, 1);
         assertEquals(new Load(1, 2, 5), allocator.load());
 
-        allocator.completed("w1", a.taskIds().getFirst(), 1);
+        allocator.completed(new WorkerId("w1"), new TaskId(a.taskIds().getFirst()), 1);
         assertEquals(new Load(1, 1, 5), allocator.load());
     }
 
@@ -342,7 +344,7 @@ class AllocatorTest {
         int capacity
     ) {
         final Channel channel = new Channel("s" + (++sessions));
-        allocator.join(channel.sessionId, new SidecarHello(workerId, instanceId, "k", capacity), channel, T0);
+        allocator.join(channel.sessionId, new SidecarHello(new WorkerId(workerId), instanceId, new Kind("k"), capacity), channel, T0);
         return new Sidecar(workerId, channel);
     }
 
@@ -353,7 +355,7 @@ class AllocatorTest {
         final Map<String, String> meta = key == null
             ? Map.of("kind", "k")
             : Map.of("kind", "k", Worker.AFFINITY_KEY, key);
-        final Task task = new Task("t" + (++tasks), Blob.of(new byte[0]), meta);
+        final Task task = new Task(new TaskId("t" + (++tasks)), Blob.of(new byte[0]), meta);
         final CompletableFuture<Assignment> reply = new CompletableFuture<>();
         allocator.assign(new Attempt(task, 1), reply, T0);
         return reply;
@@ -362,7 +364,7 @@ class AllocatorTest {
     private static String best(String key, String... workers) {
         String best = null;
         for (String w : workers) {
-            if (best == null || Long.compareUnsigned(Hrw.score(key, w), Hrw.score(key, best)) > 0) {
+            if (best == null || Long.compareUnsigned(Hrw.score(key, new WorkerId(w)), Hrw.score(key, new WorkerId(best))) > 0) {
                 best = w;
             }
         }
@@ -405,7 +407,7 @@ class AllocatorTest {
         }
 
         List<String> taskIds() {
-            return channel.attempts.stream().map(a -> a.task().id()).toList();
+            return channel.attempts.stream().map(a -> a.task().id().value()).toList();
         }
     }
 

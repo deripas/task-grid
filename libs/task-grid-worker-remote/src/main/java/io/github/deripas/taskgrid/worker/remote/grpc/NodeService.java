@@ -3,9 +3,12 @@ package io.github.deripas.taskgrid.worker.remote.grpc;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.AttemptStatus;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.TaskId;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.remote.Session;
 import io.github.deripas.taskgrid.worker.remote.SidecarHello;
 import io.github.deripas.taskgrid.worker.remote.Sidecars;
+import io.github.deripas.taskgrid.worker.remote.WorkerId;
 import io.github.deripas.taskgrid.worker.remote.v1.BlobRef;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteRequest;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteResponse;
@@ -52,7 +55,7 @@ public final class NodeService extends NodeGrpc.NodeImplBase {
             return;
         }
         // OK only once the result is taken (in the journal of a persistent queue): otherwise the sidecar sends it again
-        sidecars.complete(request.getWorkerId(), toDomain(request, status)).whenComplete((ignored, error) -> {
+        sidecars.complete(new WorkerId(request.getWorkerId()), toDomain(request, status)).whenComplete((ignored, error) -> {
             if (error == null) {
                 responses.onNext(CompleteResponse.getDefaultInstance());
                 responses.onCompleted();
@@ -72,7 +75,7 @@ public final class NodeService extends NodeGrpc.NodeImplBase {
         final String error = status == AttemptStatus.DONE
             ? null
             : request.getError();
-        return new AttemptResult(request.getTaskId(), request.getAttempt(), request.getMetaMap(), status, body, error);
+        return new AttemptResult(new TaskId(request.getTaskId()), request.getAttempt(), request.getMetaMap(), status, body, error);
     }
 
     /**
@@ -161,8 +164,9 @@ public final class NodeService extends NodeGrpc.NodeImplBase {
                 || hello.getCapacity() < 1) {
                 violation("worker_id, instance_id, kind and capacity >= 1 are required");
             } else {
-                session = sidecars.connect(
-                    new SidecarHello(hello.getWorkerId(), hello.getInstanceId(), hello.getKind(), hello.getCapacity()), channel);
+                final SidecarHello sidecar = new SidecarHello(new WorkerId(hello.getWorkerId()), hello.getInstanceId(),
+                    new Kind(hello.getKind()), hello.getCapacity());
+                session = sidecars.connect(sidecar, channel);
             }
         }
 

@@ -1,5 +1,6 @@
 package io.github.deripas.crawler.urlmanager.metrics;
 
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.remote.Load;
 import io.github.deripas.taskgrid.worker.remote.RemoteWorker;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -31,7 +32,7 @@ public final class PoolMetrics implements MeterBinder {
     private MultiGauge waiting;
     private MultiGauge busy;
     private MultiGauge capacity;
-    private Set<String> kinds = Set.of();
+    private Set<Kind> kinds = Set.of();
 
     @Override
     public synchronized void bindTo(MeterRegistry registry) {
@@ -53,7 +54,7 @@ public final class PoolMetrics implements MeterBinder {
      */
     @Scheduled(fixedDelay = 1000)
     public synchronized void refresh() {
-        final Set<String> current = worker.load().keySet();
+        final Set<Kind> current = worker.load().keySet();
         if (waiting == null || current.equals(kinds)) {
             return;
         }
@@ -65,7 +66,7 @@ public final class PoolMetrics implements MeterBinder {
 
     private void register(MultiGauge gauge, ToDoubleFunction<Load> value) {
         final List<MultiGauge.Row<?>> rows = kinds.stream()
-            .<MultiGauge.Row<?>>map(kind -> MultiGauge.Row.of(Tags.of(KIND, kind), worker,
+            .<MultiGauge.Row<?>>map(kind -> MultiGauge.Row.of(Tags.of(KIND, kind.value()), worker,
                 w -> value.applyAsDouble(w.load().getOrDefault(kind, Load.EMPTY))))
             .toList();
         gauge.register(rows, true);

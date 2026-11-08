@@ -2,8 +2,10 @@ package io.github.deripas.taskgrid.worker.remote;
 
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.worker.Assignment;
 import io.github.deripas.taskgrid.worker.AttemptCallback;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import lombok.extern.slf4j.Slf4j;
 
@@ -52,17 +54,17 @@ import java.util.concurrent.ThreadLocalRandom;
 final class Allocator {
     private static final String NODE_STOPPING = "node stopping";
 
-    private final String kind;
+    private final Kind kind;
     private final RemoteSettings settings;
     private final AttemptCallback callback;
 
     // session id -> session
     private final Map<String, Slot> slots = new LinkedHashMap<>();
     // worker id -> sidecar process with attempts in progress or an open session
-    private final Map<String, Member> members = new HashMap<>();
+    private final Map<WorkerId, Member> members = new HashMap<>();
     // attempts waiting for credit, in arrival order; unkeyed - those without an affinity key
-    private final Map<String, Waiting> waiting = new LinkedHashMap<>();
-    private final Map<String, Waiting> unkeyed = new LinkedHashMap<>();
+    private final Map<TaskId, Waiting> waiting = new LinkedHashMap<>();
+    private final Map<TaskId, Waiting> unkeyed = new LinkedHashMap<>();
     private final Set<Slot> dirty = new LinkedHashSet<>();
     // failed writes: sessions are closed and their attempts distributed again in flush, after the current pass
     private final List<Slot> failed = new ArrayList<>();
@@ -70,7 +72,7 @@ final class Allocator {
     private boolean stopping;
 
     Allocator(
-        String kind,
+        Kind kind,
         RemoteSettings settings,
         AttemptCallback callback
     ) {
@@ -208,8 +210,8 @@ final class Allocator {
      * The result of an attempt came from the sidecar, through any of its sessions: it is no longer in progress there.
      */
     void completed(
-        String workerId,
-        String taskId,
+        WorkerId workerId,
+        TaskId taskId,
         int attempt
     ) {
         final Member m = members.get(workerId);
@@ -581,7 +583,7 @@ final class Allocator {
             this.key = attempt.task().meta().get(Worker.AFFINITY_KEY);
         }
 
-        String taskId() {
+        TaskId taskId() {
             return attempt.task().id();
         }
     }
@@ -590,17 +592,17 @@ final class Allocator {
      * Sidecar process: its attempts in progress outlive its sessions.
      */
     private static final class Member {
-        final String workerId;
+        final WorkerId workerId;
         final String instanceId;
         // task id -> attempt sent to the process, without a result yet
-        final Map<String, Attempt> inProgress = new HashMap<>();
+        final Map<TaskId, Attempt> inProgress = new HashMap<>();
         // the current session; null - lost (since lostAt), waits to reconnect
         Slot session;
         long lostAt;
         // the process stops: it opens no new sessions
         boolean draining;
 
-        Member(String workerId, String instanceId) {
+        Member(WorkerId workerId, String instanceId) {
             this.workerId = workerId;
             this.instanceId = instanceId;
         }
@@ -644,7 +646,7 @@ final class Allocator {
             this.share = capacity;
         }
 
-        String workerId() {
+        WorkerId workerId() {
             return member.workerId;
         }
 

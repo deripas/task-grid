@@ -9,27 +9,13 @@ import java.util.Objects;
  * address of the result. Several requests with the same payload are one task of the queue, done once.
  */
 public record RequestId(
-    String client,
-    String consumer,
-    String id
+    ClientId client,
+    ConsumerId consumer,
+    ClientTaskId id
 ) {
-    /**
-     * Separator of the client and the consumer in a string key; not allowed in the client.
-     */
-    public static final char SEPARATOR = '/';
-
     public RequestId {
         Objects.requireNonNull(client, "client");
         Objects.requireNonNull(consumer, "consumer");
         Objects.requireNonNull(id, "id");
-        if (client.isBlank() || client.indexOf(SEPARATOR) >= 0) {
-            throw new IllegalArgumentException("client must be non-blank and without '" + SEPARATOR + "': " + client);
-        }
-        if (consumer.isBlank()) {
-            throw new IllegalArgumentException("consumer must be non-blank");
-        }
-        if (id.isBlank()) {
-            throw new IllegalArgumentException("id must be non-blank");
-        }
     }
 }

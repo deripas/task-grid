@@ -5,7 +5,10 @@ import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.mailbox.SupersededException;
-import io.github.deripas.taskgrid.task.RequestId;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import org.junit.jupiter.api.Test;
@@ -25,7 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class MemoryMailboxTest {
-    private static final Box BOX = new Box("pagenator", "0");
+    private static final Box BOX = new Box(new ClientId("pagenator"), new ConsumerId("0"));
     private static final Duration TTL = Duration.ofMinutes(10);
 
     private final MutableClock clock = new MutableClock();
@@ -36,7 +39,8 @@ class MemoryMailboxTest {
         assertEquals(Reservation.NEW, reserve("a"));
         assertEquals(Reservation.NEW, reserve("b"));
         assertEquals(Reservation.FULL, reserve("c"));
-        assertEquals(Reservation.NEW, mailbox.reserve(new RequestId("pagenator", "1", "c")).toCompletableFuture().join());
+        final Box other = new Box(BOX.client(), new ConsumerId("1"));
+        assertEquals(Reservation.NEW, mailbox.reserve(other.request(new ClientTaskId("c"))).toCompletableFuture().join());
     }
 
     @Test
@@ -53,7 +57,7 @@ class MemoryMailboxTest {
         reserve("a");
         reserve("b");
         put("a");
-        mailbox.ack(BOX, List.of("a"));
+        mailbox.ack(BOX, List.of(new ClientTaskId("a")));
 
         assertEquals(Reservation.NEW, reserve("c"));
     }
@@ -63,8 +67,8 @@ class MemoryMailboxTest {
         reserve("a");
         reserve("b");
         put("b");
-        mailbox.release(BOX.request("a"));
-        mailbox.release(BOX.request("b"));
+        mailbox.release(BOX.request(new ClientTaskId("a")));
+        mailbox.release(BOX.request(new ClientTaskId("b")));
 
         assertEquals(Reservation.NEW, reserve("a"));
         assertEquals(Reservation.DONE, reserve("b"));
@@ -95,7 +99,7 @@ class MemoryMailboxTest {
         put("a");
         put("b");
         final Recorder first = subscribe(Long.MAX_VALUE);
-        mailbox.ack(BOX, List.of("a"));
+        mailbox.ack(BOX, List.of(new ClientTaskId("a")));
         first.subscription.cancel();
 
         assertEquals(List.of("b"), subscribe(Long.MAX_VALUE).ids());
@@ -162,11 +166,11 @@ class MemoryMailboxTest {
     }
 
     private Reservation reserve(String id) {
-        return mailbox.reserve(BOX.request(id)).toCompletableFuture().join();
+        return mailbox.reserve(BOX.request(new ClientTaskId(id))).toCompletableFuture().join();
     }
 
     private void put(String id) {
-        mailbox.put(BOX.request(id), result());
+        mailbox.put(BOX.request(new ClientTaskId(id)), result());
     }
 
     private Recorder subscribe(long request) {
@@ -179,7 +183,7 @@ class MemoryMailboxTest {
      * The same task may serve several requests: the reply is told by the id of the request.
      */
     private static TaskResult result() {
-        return new TaskResult("work", TaskStatus.DONE, null, null, Map.of());
+        return new TaskResult(new TaskId("work"), TaskStatus.DONE, null, null, Map.of());
     }
 
     private static final class Recorder implements Flow.Subscriber<Reply> {
@@ -213,7 +217,7 @@ class MemoryMailboxTest {
         }
 
         private List<String> ids() {
-            return replies.stream().map(Reply::id).toList();
+            return replies.stream().map(reply -> reply.id().value()).toList();
         }
     }
 

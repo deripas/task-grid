@@ -6,6 +6,9 @@ import io.github.deripas.taskgrid.mailbox.MailboxSink;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.queue.TaskQueue;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskResult;
@@ -37,11 +40,11 @@ public final class Gateway {
     /**
      * The consumer of the boxes of this node.
      */
-    private final String node;
+    private final ConsumerId node;
     /**
      * Clients waiting on this node: subscribed to their boxes.
      */
-    private final Set<String> subscribed = ConcurrentHashMap.newKeySet();
+    private final Set<ClientId> subscribed = ConcurrentHashMap.newKeySet();
     private final Map<RequestId, CompletableFuture<TaskResult>> waiters = new ConcurrentHashMap<>();
 
     /**
@@ -50,7 +53,7 @@ public final class Gateway {
     public Gateway(
         TaskQueue queue,
         Mailbox mailbox,
-        String node
+        ConsumerId node
     ) {
         this.queue = queue;
         this.mailbox = mailbox;
@@ -81,8 +84,8 @@ public final class Gateway {
      * @param id     of the request among those of the client on this node
      */
     public CompletionStage<Call> call(
-        String client,
-        String id,
+        ClientId client,
+        ClientTaskId id,
         Task task,
         Duration timeout
     ) {
@@ -108,11 +111,11 @@ public final class Gateway {
         mailbox.subscribe(box, subscriber);
     }
 
-    public CompletionStage<Void> ack(Box box, Collection<String> ids) {
+    public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
         return mailbox.ack(box, ids);
     }
 
-    private void subscribe(String client) {
+    private void subscribe(ClientId client) {
         if (subscribed.add(client)) {
             final Box box = new Box(client, node);
             mailbox.subscribe(box, new Waiting(box));

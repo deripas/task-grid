@@ -4,6 +4,8 @@ import io.github.deripas.taskgrid.gateway.Call;
 import io.github.deripas.taskgrid.gateway.Gateway;
 import io.github.deripas.taskgrid.gateway.InvalidPayloadException;
 import io.github.deripas.taskgrid.gateway.TaskCodec;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.Task;
 import lombok.extern.slf4j.Slf4j;
 
@@ -21,7 +23,7 @@ final class AckAfterReply extends Requests {
     /**
      * The client of the requests waiting on this node: its box in the mailbox.
      */
-    static final String CLIENT = "amqp";
+    static final ClientId CLIENT = new ClientId("amqp");
 
     private final Gateway gateway;
     private final Executor executor;
@@ -50,7 +52,7 @@ final class AckAfterReply extends Requests {
             delivery.ack();
             return;
         }
-        final String id = id(body);
+        final ClientTaskId id = id(body);
         final String replyId = replyId(delivery, id);
         final Task task;
         try {

@@ -11,7 +11,7 @@ import java.util.Objects;
  * @param meta  meta of the task plus keys added on the way (e.g. {@code TaskQueue.ATTEMPTS}); immutable copy
  */
 public record TaskResult(
-    String taskId,
+    TaskId taskId,
     TaskStatus status,
     Blob body,
     String error,

@@ -6,9 +6,13 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import io.github.deripas.taskgrid.worker.Worker;
@@ -175,7 +179,7 @@ class RemoteNodeTest {
     private void start(RemoteSettings settings) throws IOException {
         queue = new MemoryTaskQueue(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
         queue.onResult((result, requests) -> {
-            requests.forEach(request -> result(request.id().id()).complete(result));
+            requests.forEach(request -> result(request.id().id().value()).complete(result));
             return CompletableFuture.completedFuture(null);
         });
         worker = new RemoteWorker(settings, Clock.systemUTC());
@@ -197,8 +201,9 @@ class RemoteNodeTest {
 
     private void submit(String id, Map<String, String> meta) {
         // the task id is given: tasks with the same payload stay apart
-        final Task task = new Task(id, Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta);
-        queue.submit(task, Request.of(new RequestId("test", "0", id))).toCompletableFuture().join();
+        final Task task = new Task(new TaskId(id), Blob.of(id.getBytes(StandardCharsets.UTF_8)), meta);
+        final RequestId request = new RequestId(new ClientId("test"), new ConsumerId("0"), new ClientTaskId(id));
+        queue.submit(task, Request.of(request)).toCompletableFuture().join();
     }
 
     private TaskResult await(String id) {

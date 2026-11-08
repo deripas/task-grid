@@ -2,6 +2,7 @@ package io.github.deripas.taskgrid.queue.partition;
 
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 
 /**
  * What happened to a partition. Decisions are inside the events (deadlines, the end of the pause): replaying them
@@ -22,7 +23,7 @@ public sealed interface PartitionEvent {
      * Another request of a task already in the partition: it gets the same result.
      */
     record Joined(
-        String taskId,
+        TaskId taskId,
         Request request
     ) implements PartitionEvent {
     }
@@ -32,7 +33,7 @@ public sealed interface PartitionEvent {
      * of the first waiting task, a later one - of the task in progress.
      */
     record Started(
-        String taskId,
+        TaskId taskId,
         int attempt,
         long deadline
     ) implements PartitionEvent {
@@ -44,7 +45,7 @@ public sealed interface PartitionEvent {
      * (epoch ms).
      */
     record Ended(
-        String taskId,
+        TaskId taskId,
         int attempt,
         boolean finished,
         long resumeAt

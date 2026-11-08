@@ -7,6 +7,9 @@ import io.github.deripas.taskgrid.queue.ReadyCallback;
 import io.github.deripas.taskgrid.queue.ResultCallback;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.task.AttemptResult;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
@@ -75,7 +78,8 @@ class AckAfterSubmitTest {
 
     @Test
     void resultsOfOtherWaysAreNotReplied() throws Exception {
-        node.gateway.submit(new RequestId("pagenator", "0", "r1"), node.codec.task(word("page"))).toCompletableFuture().join();
+        final RequestId other = new RequestId(new ClientId("pagenator"), new ConsumerId("0"), new ClientTaskId("r1"));
+        node.gateway.submit(other, node.codec.task(word("page"))).toCompletableFuture().join();
 
         assertNull(replies.none());
     }

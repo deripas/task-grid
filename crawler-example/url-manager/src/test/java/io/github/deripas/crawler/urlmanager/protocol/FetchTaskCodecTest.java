@@ -8,6 +8,7 @@ import io.github.deripas.taskgrid.gateway.InvalidPayloadException;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -49,7 +50,8 @@ class FetchTaskCodecTest {
 
     @Test
     void resultIsTheReplyToTheRequest() throws Exception {
-        final TaskResult done = new TaskResult("t", TaskStatus.DONE, Blob.of("page".getBytes(StandardCharsets.UTF_8)), null, Map.of());
+        final TaskResult done = new TaskResult(new TaskId("t"), TaskStatus.DONE, Blob.of("page".getBytes(StandardCharsets.UTF_8)), null,
+            Map.of());
 
         final FetchReply reply = FetchReply.parseFrom(codec.reply("g-1", done));
 
@@ -59,7 +61,8 @@ class FetchTaskCodecTest {
 
     @Test
     void pageThatCannotBeReadIsARefusalOfUrlManager() throws Exception {
-        final TaskResult done = new TaskResult("t", TaskStatus.DONE, new Blob.Ref("s3://results/t", 5, "h", null), null, Map.of());
+        final TaskResult done = new TaskResult(new TaskId("t"), TaskStatus.DONE, new Blob.Ref("s3://results/t", 5, "h", null), null,
+            Map.of());
 
         final FetchReply reply = FetchReply.parseFrom(codec.reply("g-1", done));
 

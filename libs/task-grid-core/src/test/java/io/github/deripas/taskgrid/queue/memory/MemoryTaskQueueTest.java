@@ -6,9 +6,13 @@ import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import io.github.deripas.taskgrid.worker.Worker;
@@ -120,12 +124,12 @@ class MemoryTaskQueueTest {
      */
     @Test
     void onlyThePartitionKeySerializesTasks() {
-        submit(new Task("p1", Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")));
-        submit(new Task("p2", Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")));
-        submit(new Task("w1", Blob.of(new byte[0]), Map.of(Worker.AFFINITY_KEY, "b.com")));
-        submit(new Task("w2", Blob.of(new byte[0]), Map.of(Worker.AFFINITY_KEY, "b.com")));
+        submit(new Task(new TaskId("p1"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")));
+        submit(new Task(new TaskId("p2"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")));
+        submit(new Task(new TaskId("w1"), Blob.of(new byte[0]), Map.of(Worker.AFFINITY_KEY, "b.com")));
+        submit(new Task(new TaskId("w2"), Blob.of(new byte[0]), Map.of(Worker.AFFINITY_KEY, "b.com")));
 
-        assertEquals(List.of("p1", "w1", "w2"), assigned.stream().map(a -> a.task().id()).toList());
+        assertEquals(List.of("p1", "w1", "w2"), assigned.stream().map(a -> a.task().id().value()).toList());
     }
 
     /**
@@ -136,18 +140,18 @@ class MemoryTaskQueueTest {
         try (MemoryTaskQueue paused = new MemoryTaskQueue(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.fixed(PAUSE))) {
             final BlockingQueue<Attempt> ready = new LinkedBlockingQueue<>();
             paused.onReady(ready::add);
-            paused.submit(new Task("a1", Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a1"));
-            paused.submit(new Task("a2", Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a2"));
+            paused.submit(new Task(new TaskId("a1"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a1"));
+            paused.submit(new Task(new TaskId("a2"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a2"));
             paused.complete(AttemptResult.done(ready.take(), Blob.of(new byte[0])));
             final long finished = System.nanoTime();
 
-            paused.submit(new Task("b1", Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "b.com")), request("b1"));
-            paused.submit(new Task("n1", Blob.of(new byte[0]), Map.of()), request("n1"));
-            assertEquals(List.of("b1", "n1"), List.of(ready.take().task().id(), ready.take().task().id()));
+            paused.submit(new Task(new TaskId("b1"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "b.com")), request("b1"));
+            paused.submit(new Task(new TaskId("n1"), Blob.of(new byte[0]), Map.of()), request("n1"));
+            assertEquals(List.of("b1", "n1"), List.of(ready.take().task().id().value(), ready.take().task().id().value()));
 
             final Attempt next = ready.poll(5, TimeUnit.SECONDS);
             final long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - finished);
-            assertEquals("a2", next.task().id());
+            assertEquals("a2", next.task().id().value());
             assertTrue(waited >= PAUSE.toMillis(), "a2 after " + waited + " ms");
         }
     }
@@ -169,7 +173,7 @@ class MemoryTaskQueueTest {
     }
 
     private void submit(Task task) {
-        submit(task, request(task.id()));
+        submit(task, request(task.id().value()));
     }
 
     private void submit(Task task, Request request) {
@@ -177,10 +181,10 @@ class MemoryTaskQueueTest {
     }
 
     private static Request request(String id) {
-        return Request.of(new RequestId("client", "0", id));
+        return Request.of(new RequestId(new ClientId("client"), new ConsumerId("0"), new ClientTaskId(id)));
     }
 
     private static Task task(String id, String payload) {
-        return new Task(id, Blob.of(payload.getBytes(StandardCharsets.UTF_8)), Map.of());
+        return new Task(new TaskId(id), Blob.of(payload.getBytes(StandardCharsets.UTF_8)), Map.of());
     }
 }

@@ -1,6 +1,7 @@
 package io.github.deripas.taskgrid.queue.partition;
 
 import io.github.deripas.taskgrid.queue.DelayPolicy;
+import io.github.deripas.taskgrid.queue.PartitionKey;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.partition.PartitionEvent.Joined;
@@ -9,9 +10,13 @@ import io.github.deripas.taskgrid.queue.partition.PartitionEvent.Submitted;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import org.junit.jupiter.api.Test;
@@ -39,7 +44,7 @@ class PartitionTest {
 
     private final List<PartitionEvent> journal = new ArrayList<>();
     private final List<Step.Finished> delivered = new ArrayList<>();
-    private final Partition partition = new Partition("a.com", SETTINGS, DelayPolicy.NONE);
+    private final Partition partition = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.NONE);
 
     @Test
     void runsTasksOneAtATimeInOrder() {
@@ -58,7 +63,7 @@ class PartitionTest {
     @Test
     void commandsDoNotChangeTheState() {
         partition.submit(task("a"), request("a"), T0);
-        assertEquals(List.of(new Submitted(task("a"), request("a")), new Started("a", 1, T0 + 60_000)),
+        assertEquals(List.of(new Submitted(task("a"), request("a")), new Started(new TaskId("a"), 1, T0 + 60_000)),
             partition.submit(task("a"), request("a"), T0));
     }
 
@@ -67,8 +72,8 @@ class PartitionTest {
         submit(partition, "a");
         final Step step = partition.completed(done("a", 1), T0);
 
-        assertEquals(List.of(new PartitionEvent.Ended("a", 1, true, T0)), step.events());
-        assertEquals("a", step.finished().result().taskId());
+        assertEquals(List.of(new PartitionEvent.Ended(new TaskId("a"), 1, true, T0)), step.events());
+        assertEquals(new TaskId("a"), step.finished().result().taskId());
         assertEquals(List.of(request("a")), step.finished().requests());
         assertNull(partition.completed(retry("a", 1, "io"), T0).finished(), "a retry finishes nothing");
     }
@@ -101,7 +106,7 @@ class PartitionTest {
         submit(partition, "a");
         assertEquals(List.of(), partition.submit(task("a"), request("a"), T0));
         assertThrows(IllegalArgumentException.class,
-            () -> partition.submit(new Task("a", Blob.of(new byte[]{9}), Map.of()), request("x"), T0));
+            () -> partition.submit(new Task(new TaskId("a"), Blob.of(new byte[]{9}), Map.of()), request("x"), T0));
     }
 
     /**
@@ -110,8 +115,9 @@ class PartitionTest {
     @Test
     void requestsOfTheSameTaskShareItsResult() {
         submit(partition, "a");
-        final Request other = new Request(new RequestId("other", "0", "r1"), Map.of("reply-to", "q"));
-        assertEquals(List.of(new Joined("a", other)), partition.submit(task("a"), other, T0));
+        final RequestId id = new RequestId(new ClientId("other"), new ConsumerId("0"), new ClientTaskId("r1"));
+        final Request other = new Request(id, Map.of("reply-to", "q"));
+        assertEquals(List.of(new Joined(new TaskId("a"), other)), partition.submit(task("a"), other, T0));
         run(partition, partition.submit(task("a"), other, T0));
         assertEquals(List.of(), partition.submit(task("a"), other, T0), "a retried request joins once");
 
@@ -138,7 +144,7 @@ class PartitionTest {
 
     @Test
     void nextTaskWaitsForThePauseAfterTheResult() {
-        final Partition paused = new Partition("a.com", SETTINGS, DelayPolicy.fixed(PAUSE));
+        final Partition paused = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE));
         submit(paused, "a");
         submit(paused, "b");
         run(paused, paused.completed(done("a", 1), T0 + 100));
@@ -153,7 +159,7 @@ class PartitionTest {
 
     @Test
     void retryWaitsForThePauseToo() {
-        final Partition paused = new Partition("a.com", SETTINGS, DelayPolicy.fixed(PAUSE));
+        final Partition paused = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE));
         submit(paused, "a");
         run(paused, paused.completed(retry("a", 1, "busy"), T0));
         assertEquals(List.of("a#1"), started());
@@ -167,7 +173,7 @@ class PartitionTest {
      */
     @Test
     void pauseOutlivesTheLastTask() {
-        final Partition paused = new Partition("a.com", SETTINGS, DelayPolicy.fixed(PAUSE));
+        final Partition paused = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE));
         submit(paused, "a");
         run(paused, paused.completed(done("a", 1), T0));
         assertTrue(paused.isEmpty());
@@ -219,29 +225,29 @@ class PartitionTest {
      */
     @Test
     void replayRestoresTheState() {
-        final Partition paused = new Partition("a.com", SETTINGS, DelayPolicy.fixed(PAUSE));
+        final Partition paused = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE));
         submit(paused, "a");
         submit(paused, "b");
         run(paused, paused.submit(task("b"), request("b2"), T0));
         run(paused, paused.completed(done("a", 1), T0));
 
-        final Partition restored = new Partition("a.com", new QueueSettings(1, Duration.ofSeconds(1)), DelayPolicy.NONE);
+        final Partition restored = new Partition(new PartitionKey("a.com"), new QueueSettings(1, Duration.ofSeconds(1)), DelayPolicy.NONE);
         journal.forEach(restored::apply);
 
         assertEquals(paused.snapshot(), restored.snapshot());
-        assertEquals(List.of(new Started("b", 1, T0 + PAUSE.toMillis() + 60_000)), paused.tick(T0 + PAUSE.toMillis()).events());
+        assertEquals(List.of(new Started(new TaskId("b"), 1, T0 + PAUSE.toMillis() + 60_000)), paused.tick(T0 + PAUSE.toMillis()).events());
         assertEquals(paused.tick(T0 + PAUSE.toMillis()).events().size(), restored.tick(T0 + PAUSE.toMillis()).events().size());
     }
 
     @Test
     void snapshotRestoresTheState() {
-        final Partition paused = new Partition("a.com", SETTINGS, DelayPolicy.fixed(PAUSE));
+        final Partition paused = new Partition(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE));
         submit(paused, "a");
         submit(paused, "b");
         submit(paused, "c");
         run(paused, paused.completed(retry("a", 1, "io"), T0));
 
-        final Partition restored = Partition.restore("a.com", SETTINGS, DelayPolicy.fixed(PAUSE), paused.snapshot());
+        final Partition restored = Partition.restore(new PartitionKey("a.com"), SETTINGS, DelayPolicy.fixed(PAUSE), paused.snapshot());
 
         assertEquals(paused.snapshot(), restored.snapshot());
         assertEquals(List.of(), restored.submit(task("b"), request("b"), T0), "known requests survive the snapshot");
@@ -284,10 +290,10 @@ class PartitionTest {
     }
 
     private static Task task(String id) {
-        return new Task(id, Blob.of(id.getBytes(StandardCharsets.UTF_8)), Map.of());
+        return new Task(new TaskId(id), Blob.of(id.getBytes(StandardCharsets.UTF_8)), Map.of());
     }
 
     private static Request request(String id) {
-        return Request.of(new RequestId("client", "0", id));
+        return Request.of(new RequestId(new ClientId("client"), new ConsumerId("0"), new ClientTaskId(id)));
     }
 }

@@ -28,6 +28,7 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.queue.pekko.PekkoTaskQueue;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.worker.remote.RemoteSettings;
 import io.github.deripas.taskgrid.worker.remote.RemoteWorker;
 import io.github.deripas.taskgrid.worker.remote.grpc.NodeService;
@@ -146,7 +147,7 @@ public class UrlManagerConfiguration {
         Mailbox mailbox,
         UrlManagerProperties properties
     ) {
-        return new Gateway(node.queue(), mailbox, properties.nodeId());
+        return new Gateway(node.queue(), mailbox, new ConsumerId(properties.nodeId()));
     }
 
     /**

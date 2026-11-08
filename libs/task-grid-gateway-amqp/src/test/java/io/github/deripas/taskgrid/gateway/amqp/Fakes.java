@@ -11,9 +11,11 @@ import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 import io.github.deripas.taskgrid.worker.local.RetryableException;
@@ -56,12 +58,12 @@ final class Fakes {
         final CountDownLatch release = new CountDownLatch(1);
         final MemoryTaskQueue queue = new MemoryTaskQueue(new QueueSettings(1, Duration.ofMinutes(1)), DelayPolicy.NONE);
         final MemoryMailbox mailbox = new MemoryMailbox(new MailboxSettings(10, Duration.ofMinutes(1)), Clock.systemUTC());
-        final Gateway gateway = new Gateway(queue, mailbox, "node-1");
+        final Gateway gateway = new Gateway(queue, mailbox, new ConsumerId("node-1"));
         final Words codec = new Words();
 
         Node() {
             queue.onResult(new MailboxSink(mailbox));
-            Dispatcher.connect(queue, new LocalWorker(Map.of("words", attempt -> {
+            Dispatcher.connect(queue, new LocalWorker(Map.of(new Kind("words"), attempt -> {
                 calls.incrementAndGet();
                 final String word = new String(((Blob.Inline) attempt.task().payload()).bytes(), StandardCharsets.UTF_8);
                 if (word.equals("down")) {

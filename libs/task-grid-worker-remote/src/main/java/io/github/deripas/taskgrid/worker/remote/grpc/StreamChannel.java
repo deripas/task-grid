@@ -77,7 +77,7 @@ final class StreamChannel implements SessionChannel {
             throw new IllegalArgumentException("only inline payloads are sent to sidecars: task " + attempt.task().id());
         }
         return io.github.deripas.taskgrid.worker.remote.v1.Attempt.newBuilder()
-            .setTaskId(attempt.task().id())
+            .setTaskId(attempt.task().id().value())
             .setNumber(attempt.number())
             .putAllMeta(attempt.task().meta())
             .setPayload(ByteString.copyFrom(inline.bytes()))

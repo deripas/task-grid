@@ -17,7 +17,7 @@ import java.util.Objects;
  * @param meta    small string properties; immutable copy
  */
 public record Task(
-    String id,
+    TaskId id,
     Blob payload,
     Map<String, String> meta
 ) {
@@ -32,6 +32,6 @@ public record Task(
      * of the identity - the meta of the first request stays.
      */
     public static Task of(Blob payload, Map<String, String> meta) {
-        return new Task(payload.hash(), payload, meta);
+        return new Task(TaskId.of(payload), payload, meta);
     }
 }

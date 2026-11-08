@@ -6,6 +6,7 @@ import io.github.deripas.taskgrid.mailbox.Mailbox;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
+import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import lombok.AccessLevel;
@@ -86,8 +87,8 @@ public final class PekkoMailbox implements Mailbox {
     }
 
     @Override
-    public CompletionStage<Void> ack(Box box, Collection<String> ids) {
-        final List<String> copy = List.copyOf(ids);
+    public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
+        final List<ClientTaskId> copy = List.copyOf(ids);
         return entity(box)
             .<Done>askWithStatus(replyTo -> new BoxEntity.Ack(copy, replyTo), askTimeout)
             .thenApply(done -> null);

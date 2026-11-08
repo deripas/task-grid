@@ -11,11 +11,11 @@ final class Hrw {
     /**
      * Compare scores with {@link Long#compareUnsigned}.
      */
-    static long score(String key, String worker) {
+    static long score(String key, WorkerId worker) {
         long h = 0xcbf29ce484222325L;
         h = fnv(h, key);
         h = (h ^ 0xff) * 0x100000001b3L;
-        h = fnv(h, worker);
+        h = fnv(h, worker.value());
         // splitmix64 finalizer: FNV mixes the high bits poorly
         h = (h ^ (h >>> 30)) * 0xbf58476d1ce4e5b9L;
         h = (h ^ (h >>> 27)) * 0x94d049bb133111ebL;

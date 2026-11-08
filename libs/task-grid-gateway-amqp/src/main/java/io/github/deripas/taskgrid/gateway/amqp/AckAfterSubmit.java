@@ -4,6 +4,9 @@ import io.github.deripas.taskgrid.gateway.InvalidPayloadException;
 import io.github.deripas.taskgrid.gateway.TaskCodec;
 import io.github.deripas.taskgrid.queue.ResultCallback;
 import io.github.deripas.taskgrid.queue.TaskQueue;
+import io.github.deripas.taskgrid.task.ClientId;
+import io.github.deripas.taskgrid.task.ClientTaskId;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.Task;
@@ -29,7 +32,7 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
     /**
      * Client of the requests of this way: their results are replies to publish.
      */
-    static final String CLIENT = "amqp-reply-to";
+    static final ClientId CLIENT = new ClientId("amqp-reply-to");
     static final String CORRELATION_ID = "correlation-id";
 
     private final TaskQueue queue;
@@ -60,9 +63,9 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
         for (Request request : requests) {
             if (CLIENT.equals(request.id().client())) {
                 final String correlationId = request.tags().get(CORRELATION_ID);
-                final String replyId = correlationId != null ? correlationId : request.id().id();
+                final String replyId = correlationId != null ? correlationId : request.id().id().value();
                 stages.add(CompletableFuture.supplyAsync(() -> codec.reply(replyId, result), executor)
-                    .thenCompose(reply -> replies.publish(request.id().consumer(), correlationId, reply))
+                    .thenCompose(reply -> replies.publish(request.id().consumer().value(), correlationId, reply))
                     .toCompletableFuture());
             }
         }
@@ -74,7 +77,7 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
             delivery.ack();
             return;
         }
-        final String id = id(body);
+        final ClientTaskId id = id(body);
         final Task task;
         try {
             task = codec.task(body);
@@ -87,7 +90,8 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
             ? Map.of()
             : Map.of(CORRELATION_ID, delivery.correlationId());
         try {
-            queue.submit(task, new Request(new RequestId(CLIENT, delivery.replyTo(), id), tags)).toCompletableFuture().join();
+            final RequestId request = new RequestId(CLIENT, new ConsumerId(delivery.replyTo()), id);
+            queue.submit(task, new Request(request, tags)).toCompletableFuture().join();
             delivery.ack();
         } catch (CompletionException e) {
             if (e.getCause() instanceof IllegalArgumentException refused) {

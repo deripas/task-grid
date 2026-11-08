@@ -1,8 +1,8 @@
 package io.github.deripas.taskgrid.queue.pekko;
 
 import io.github.deripas.taskgrid.queue.DelayPolicy;
+import io.github.deripas.taskgrid.queue.PartitionKey;
 import io.github.deripas.taskgrid.queue.QueueSettings;
-import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.partition.Partition;
 import io.github.deripas.taskgrid.queue.partition.PartitionEvent;
 import io.github.deripas.taskgrid.queue.partition.PartitionSnapshot;
@@ -10,10 +10,11 @@ import io.github.deripas.taskgrid.queue.partition.Step;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pekko.Done;
-import org.apache.pekko.actor.typed.ActorRef;
 import org.apache.pekko.actor.CoordinatedShutdown;
+import org.apache.pekko.actor.typed.ActorRef;
 import org.apache.pekko.actor.typed.Behavior;
 import org.apache.pekko.actor.typed.javadsl.ActorContext;
 import org.apache.pekko.actor.typed.javadsl.Behaviors;
@@ -160,7 +161,7 @@ final class PartitionEntity extends EventSourcedBehavior<PartitionEntity.Command
     /**
      * Partition key, {@code null} - an independent task.
      */
-    private final String key;
+    private final PartitionKey key;
     /**
      * The step whose final result is being delivered: its events are persisted after the delivery, other commands
      * wait in the stash; {@code null} - none.
@@ -206,10 +207,10 @@ final class PartitionEntity extends EventSourcedBehavior<PartitionEntity.Command
     /**
      * Entity of a task: its partition key, or the task itself when it has none.
      */
-    static String entityId(String taskId, Map<String, String> meta) {
-        final String partitionKey = meta.get(TaskQueue.PARTITION_KEY);
+    static String entityId(TaskId taskId, Map<String, String> meta) {
+        final PartitionKey partitionKey = PartitionKey.of(meta);
         return partitionKey != null
-            ? KEY_PREFIX + partitionKey
+            ? KEY_PREFIX + partitionKey.value()
             : TASK_PREFIX + taskId;
     }
 
@@ -384,7 +385,7 @@ final class PartitionEntity extends EventSourcedBehavior<PartitionEntity.Command
             return Effect().none();
         }
         pending = null;
-        final String taskId = done.step().finished().result().taskId();
+        final TaskId taskId = done.step().finished().result().taskId();
         if (done.replyTo() != null) {
             log.warn("Result not delivered, the worker repeats it: key={} task={} error={}", key, taskId, failed.error());
             done.replyTo().tell(StatusReply.error("result not delivered: " + failed.error()));
@@ -433,9 +434,9 @@ final class PartitionEntity extends EventSourcedBehavior<PartitionEntity.Command
         }
     }
 
-    private static String keyOf(String entityId) {
+    private static PartitionKey keyOf(String entityId) {
         return entityId.startsWith(KEY_PREFIX)
-            ? entityId.substring(KEY_PREFIX.length())
+            ? new PartitionKey(entityId.substring(KEY_PREFIX.length()))
             : null;
     }
 

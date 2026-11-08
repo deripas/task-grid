@@ -1,5 +1,7 @@
 package io.github.deripas.taskgrid.worker.remote;
 
+import io.github.deripas.taskgrid.worker.Kind;
+
 /**
  * Who opens a session with the node.
  *
@@ -10,9 +12,9 @@ package io.github.deripas.taskgrid.worker.remote;
  * @param capacity   attempts the handler runs at once
  */
 public record SidecarHello(
-    String workerId,
+    WorkerId workerId,
     String instanceId,
-    String kind,
+    Kind kind,
     int capacity
 ) {
 }

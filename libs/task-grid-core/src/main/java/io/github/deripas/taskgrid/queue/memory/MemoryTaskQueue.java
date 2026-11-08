@@ -1,6 +1,7 @@
 package io.github.deripas.taskgrid.queue.memory;
 
 import io.github.deripas.taskgrid.queue.DelayPolicy;
+import io.github.deripas.taskgrid.queue.PartitionKey;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.ReadyCallback;
 import io.github.deripas.taskgrid.queue.ResultCallback;
@@ -12,6 +13,7 @@ import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.task.TaskId;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
@@ -43,11 +45,14 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
     private final Clock clock = Clock.systemUTC();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
         Thread.ofPlatform().name("memory-task-queue").daemon().factory());
-    private final Map<String, Entry> partitions = new HashMap<>();
     /**
-     * Task id -> key of its partition, while the task is in the queue.
+     * By partition key; a task without one - under a random key of its own.
      */
-    private final Map<String, String> keyById = new HashMap<>();
+    private final Map<PartitionKey, Entry> partitions = new HashMap<>();
+    /**
+     * Key of the partition of each task in the queue.
+     */
+    private final Map<TaskId, PartitionKey> keyById = new HashMap<>();
     private final List<ReadyCallback> ready = new CopyOnWriteArrayList<>();
     private final List<ResultCallback> callbacks = new CopyOnWriteArrayList<>();
 
@@ -60,10 +65,10 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
     public CompletionStage<Void> submit(Task task, Request request) {
         final Effects effects;
         synchronized (lock) {
-            final String partitionKey = task.meta().get(PARTITION_KEY);
-            final String key = keyById.getOrDefault(task.id(), partitionKey != null
+            final PartitionKey partitionKey = PartitionKey.of(task.meta());
+            final PartitionKey key = keyById.getOrDefault(task.id(), partitionKey != null
                 ? partitionKey
-                : UUID.randomUUID().toString());
+                : new PartitionKey(UUID.randomUUID().toString()));
             final Entry entry = partitions.computeIfAbsent(key, k -> new Entry(k, new Partition(partitionKey, settings, delay)));
             final List<PartitionEvent> events;
             try {
@@ -83,7 +88,7 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
     public CompletionStage<Void> complete(AttemptResult result) {
         final Effects effects;
         synchronized (lock) {
-            final String key = keyById.get(result.taskId());
+            final PartitionKey key = keyById.get(result.taskId());
             final Entry entry = key == null
                 ? null
                 : partitions.get(key);
@@ -224,7 +229,7 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
     }
 
     private static void deliver(ResultCallback callback, Step.Finished finished) {
-        final String taskId = finished.result().taskId();
+        final TaskId taskId = finished.result().taskId();
         final CompletionStage<Void> delivered;
         try {
             delivered = callback.finished(finished.result(), finished.requests());
@@ -243,12 +248,12 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
      * A partition and its timer.
      */
     private static final class Entry {
-        private final String key;
+        private final PartitionKey key;
         private final Partition partition;
         private ScheduledFuture<?> timer;
         private long timerAt;
 
-        Entry(String key, Partition partition) {
+        Entry(PartitionKey key, Partition partition) {
             this.key = key;
             this.partition = partition;
         }

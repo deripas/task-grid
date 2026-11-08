@@ -1,5 +1,6 @@
 package io.github.deripas.crawler.urlmanager.grpc;
 
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.remote.Load;
 import io.github.deripas.taskgrid.worker.remote.RemoteSettings;
 import io.github.deripas.taskgrid.worker.remote.RemoteWorker;
@@ -93,7 +94,7 @@ class NodeServerTest {
     }
 
     private double capacity(String kind) {
-        return worker.load().getOrDefault(kind, Load.EMPTY).capacity();
+        return worker.load().getOrDefault(new Kind(kind), Load.EMPTY).capacity();
     }
 
     private static void await(String what, Check check) throws InterruptedException {

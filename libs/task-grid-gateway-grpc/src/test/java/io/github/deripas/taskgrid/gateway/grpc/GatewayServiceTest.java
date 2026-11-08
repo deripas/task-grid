@@ -19,8 +19,10 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.task.Blob;
+import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskResult;
+import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 import io.grpc.Context;
@@ -79,12 +81,12 @@ class GatewayServiceTest {
         queue = new MemoryTaskQueue(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
         final MemoryMailbox mailbox = new MemoryMailbox(new MailboxSettings(LIMIT, Duration.ofMinutes(1)), Clock.systemUTC());
         queue.onResult(new MailboxSink(mailbox));
-        Dispatcher.connect(queue, new LocalWorker(Map.of("echo", attempt -> {
+        Dispatcher.connect(queue, new LocalWorker(Map.of(new Kind("echo"), attempt -> {
             handled.incrementAndGet();
             gate.join();
             return attempt.task().payload();
         }), executor));
-        final Gateway gateway = new Gateway(queue, mailbox, "node-1");
+        final Gateway gateway = new Gateway(queue, mailbox, new ConsumerId("node-1"));
         final String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name).addService(new GatewayService(gateway, new WordCodec(), executor)).build().start();
         channel = InProcessChannelBuilder.forName(name).build();
