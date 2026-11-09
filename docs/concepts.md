@@ -37,6 +37,7 @@ the result may arrive at another node than the one that assigned it.
 | **Meta** | Small string properties of a task; see [Meta](#meta). |
 | **Kind** | Meta key `kind` (`Kind.of(meta)`). Type of work. Selects the handlers able to execute the task; core does not interpret it. |
 | **Partition key** | Meta key `partition-key` (`TaskQueue.PARTITION_KEY`, `PartitionKey.of(meta)`), optional. Tasks with the same key run one at a time, in order - one partition of the queue, with a pause (`DelayPolicy`) after each result (crawl-delay). For crawling - the host: politeness, for every kind. Not set - the task is independent. |
+| **Priority** | Meta key `priority` (`TaskQueue.PRIORITY`), optional: `0` (`TaskQueue.FIRST`, "add first") - ahead of the waiting tasks of the partition, `1` (`NORMAL`) - the default, at the end. Two lanes of a partition, FIFO within each; the pause holds for both. A first request of a task waiting in the normal lane moves it (D38). |
 | **Affinity key** | Meta key `affinity-key` (`Worker.AFFINITY_KEY`), optional. Attempts with the same key preferably run on the same handler instance (warm connections, caches); not set - any free instance. An optimization of a pool, independent of the partition key: `fetch` sets both to the host, a renderer that starts a browser per page sets only the partition key. |
 | **Attempt** | One execution of a task, numbered from 1. A task has one or more attempts. |
 | **Dispatcher** | Connects a queue to a worker: ready attempts to the worker, results back to the queue, a rejected attempt fails its task. One for all implementations, in core. |
@@ -71,8 +72,9 @@ the result may arrive at another node than the one that assigned it.
 | `gateway` | `Gateway` - the entry of clients (reserve, submit, wait on this node), `TaskCodec` of the application, `Call`, `Submission`; transports - `task-grid-gateway-grpc`, `task-grid-gateway-amqp` |
 | `worker` | `Worker` (assign, `onComplete`), `AttemptCallback`, `Assignment`, `Kind` |
 | `dispatch` | `Dispatcher` - connects a queue to a worker |
-| `queue.partition` | `Partition` - event-sourced state machine of the tasks of one partition key and their requests (commands decide a `Step` - `PartitionEvent`s and a final result to deliver first; `apply` changes the state; time is a parameter), `PartitionSnapshot`; shared by the queue engines |
-| `queue.memory` | `MemoryTaskQueue` - single-node engine of partitions: events applied at once, a timer per partition |
+| `queue.partition` | `Partition` - event-sourced state machine of one partition key with a state of a constant size: cursors of the lanes, the attempt in progress, the pause (commands decide a `Step` / `Submission` - light `PartitionEvent`s, what to write, a final result to deliver first; `apply` changes the state; `need` / `loaded` - the head read from the store; time is a parameter, no I/O), `PartitionSnapshot`; shared by the queue engines |
+| `queue.store` | `TaskStore` port - the waiting tasks by `Slot` (lane, number) and their requests (`StoredTask`, `StoredRequest`), apart from the journal; on CQL - `task-grid-store-cql` |
+| `queue.memory` | `MemoryTaskQueue` - single-node engine of partitions: events applied at once, a timer per partition; `MemoryTaskStore` |
 | `mailbox.memory` | `MemoryMailbox` - boxes of a single node, TTL |
 | `worker.local` | `LocalWorker` - runs in-process handlers on an executor; `Handler`, `RetryableException` |
 
@@ -81,7 +83,8 @@ The remote worker is a separate library, `task-grid-worker-remote`: `RemoteWorke
 `ArchitectureTest`.
 
 The persistent queue is a separate library, `task-grid-queue-pekko`: `PekkoTaskQueue` over sharded event-sourced
-`PartitionEntity`s running the same `Partition`.
+`PartitionEntity`s running the same `Partition`, with the tasks in a `TaskStore` given by the application -
+`CqlTaskStore` of `task-grid-store-cql` (ScyllaDB / Cassandra, next to the journal).
 
 Implementations see only ports of other packages. Allowed dependencies are checked by `ArchitectureTest` of the
 module.

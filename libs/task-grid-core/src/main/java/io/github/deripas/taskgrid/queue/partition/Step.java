@@ -1,6 +1,6 @@
 package io.github.deripas.taskgrid.queue.partition;
 
-import io.github.deripas.taskgrid.task.Request;
+import io.github.deripas.taskgrid.queue.store.Slot;
 import io.github.deripas.taskgrid.task.TaskResult;
 
 import java.util.List;
@@ -24,14 +24,11 @@ public record Step(
     }
 
     /**
-     * The final result of a task and the requests to deliver it to.
+     * The final result of a task; it goes to the requests written for the task in its slot (others are stale).
      */
     public record Finished(
         TaskResult result,
-        List<Request> requests
+        Slot slot
     ) {
-        public Finished {
-            requests = List.copyOf(requests);
-        }
     }
 }

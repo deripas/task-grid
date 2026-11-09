@@ -18,6 +18,7 @@
         <module>libs/task-grid-worker-remote</module>
         <module>libs/task-grid-pekko-core</module>
         <module>libs/task-grid-queue-pekko</module>
+        <module>libs/task-grid-store-cql</module>
         <module>libs/task-grid-mailbox-pekko</module>
         <module>libs/task-grid-gateway-grpc</module>
         <module>libs/task-grid-gateway-amqp</module>
@@ -39,6 +40,8 @@
         <zstd-jni.version>1.5.7-25</zstd-jni.version>
         <amqp-client.version>5.30.0</amqp-client.version>
         <pekko.version>1.7.1</pekko.version>
+        <!-- the version pekko-persistence-cassandra brings: one driver for the journal and the task store -->
+        <cassandra-driver.version>4.19.3</cassandra-driver.version>
         <scala.binary.version>2.13</scala.binary.version>
         <!-- the version Pekko is built with; other Scala libraries (pekko-persistence-cassandra) bring older ones -->
         <scala.version>2.13.18</scala.version>
@@ -71,6 +74,16 @@
                 <groupId>io.github.deripas</groupId>
                 <artifactId>task-grid-queue-pekko</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.deripas</groupId>
+                <artifactId>task-grid-store-cql</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.cassandra</groupId>
+                <artifactId>java-driver-core</artifactId>
+                <version>${cassandra-driver.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.github.deripas</groupId>

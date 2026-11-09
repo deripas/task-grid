@@ -41,7 +41,8 @@ public final class FetchService {
     /**
      * Fetches the page for a client waiting on this node: its box of this node holds the request until the result
      * is taken, a full box - {@link FetchOutcome.Busy}. The request is the page: the same page asked for again while
-     * it is fetched is the same request.
+     * it is fetched is the same request. A client waiting synchronously goes first: the fetch is ahead of the waiting
+     * fetches of the host ({@link TaskQueue#FIRST}), after its crawl-delay.
      *
      * @param client the box of the client on this node
      */
@@ -50,7 +51,7 @@ public final class FetchService {
         PageUrl url,
         Duration timeout
     ) throws IOException {
-        final Task task = task(url);
+        final Task task = task(url, TaskQueue.FIRST);
         return switch (gateway.call(client, new ClientTaskId(task.id().value()), task, timeout).toCompletableFuture().join()) {
             case Call.Done done -> outcome(done.result());
             case Call.TimedOut ignored -> {
@@ -66,10 +67,18 @@ public final class FetchService {
     }
 
     /**
-     * The task of a fetch: the same URL is the same task while it is queued.
+     * The task of a fetch: the same URL is the same task while it is queued; at the end of the fetches of its host.
      */
     public Task task(PageUrl url) {
+        return task(url, TaskQueue.NORMAL);
+    }
+
+    /**
+     * @param priority {@link TaskQueue#PRIORITY}
+     */
+    private Task task(PageUrl url, String priority) {
         final Map<String, String> meta = new HashMap<>();
+        meta.put(TaskQueue.PRIORITY, priority);
         meta.put(Worker.KIND, KIND.value());
         // one fetch of a host at a time, with its crawl-delay; on the same fetcher instance: warm connections
         meta.put(TaskQueue.PARTITION_KEY, url.host());

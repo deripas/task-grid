@@ -85,13 +85,13 @@ Agreed decisions - [decisions.md](decisions.md), layout - [structure.md](structu
    - `[x]` **15c. Typed ids.** `TaskId`, `ClientId`, `ConsumerId`, `ClientTaskId`, `PartitionKey`, `Kind`,
      `WorkerId` instead of strings in the domain, the engines and the gateways; protocols and the journal format
      unchanged (D36).
-16. `[ ]` **Light journal.** Event sourcing works with metadata and state only; content goes to blob storage and
+16. `[x]` **Light journal.** Event sourcing works with metadata and state only; content goes to blob storage and
     tables (D37).
    - `[x]` **16a. Results by reference.** handler-sidecar `INLINE_MAX=0` - every answer to S3; `PekkoMailbox` turns a
      result with an inline body into `FAILED`; the bucket of the stand expires objects by a lifecycle rule.
-   - `[ ]` **16b. Waiting requests in tables.** `PartitionEntity` keeps cursors, the attempt in progress and the
-     pause (state O(1), small snapshots); the waiting items (payload, meta) and their requests - in tables of
-     Scylla through a port of core (`TaskStore`), read by a prefetch of the head, deleted by ranges in batches.
-     Two priorities: "add first" (url-manager) - the head lane, read before the tail lane; the crawl-delay holds for
-     both. Collapsing by the hash of the payload stays (D32).
+   - `[x]` **16b. Waiting tasks in tables.** `Partition` keeps the cursors of the lanes, the attempt in progress and
+     the pause (state O(1), small snapshots); the waiting tasks (payload, meta) and their requests - in a port of the
+     core `TaskStore` (`MemoryTaskStore`, `task-grid-store-cql` on ScyllaDB next to the journal), the head read
+     ahead, buckets of slots dropped once done. Two lanes: `priority=0` ("add first", `POST /fetch` of url-manager)
+     before `1`, the crawl-delay holds for both; collapsing by the hash of the payload stays (D32, D38).
 17. `[ ]` **Later.** Spring Boot starter, more metrics (queue, attempts).

@@ -20,7 +20,8 @@ Common to both:
   localhost. `NODE_ADDRESS=url-manager:9090` - the network alias of all three url-managers: each sidecar keeps a
   session with each of them (D29), log `session open ... sessions=3`.
 - Every page goes through the bucket `results` of SeaweedFS (`INLINE_MAX=0` of the sidecars): the journal of the
-  cluster keeps references only (D37). The bucket has a lifecycle rule: objects expire after a day.
+  cluster keeps references only (D37). The bucket has a lifecycle rule: objects expire after a day. The waiting
+  fetches are in the tables `queue_tasks` and `queue_requests` of ScyllaDB, the journal keeps their cursors (D38).
 - `site`: WireMock with the aliases `site-a` ... `site-e`. Any path - `page <host><path>` after 100 ms; `/large` -
   600 KB. Its journal (`/__admin/requests`: Host and time) shows the crawl-delay (1 s) of each host.
 

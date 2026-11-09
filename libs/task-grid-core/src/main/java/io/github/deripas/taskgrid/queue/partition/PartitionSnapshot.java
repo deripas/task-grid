@@ -1,42 +1,47 @@
 package io.github.deripas.taskgrid.queue.partition;
 
-import io.github.deripas.taskgrid.task.Request;
-import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.queue.store.Slot;
+import io.github.deripas.taskgrid.task.TaskId;
 
 import java.util.List;
 
 /**
  * Immutable copy of the state of a {@link Partition}: a snapshot of an event-sourced engine, so that recovery does not
- * replay the whole history of a key.
+ * replay the whole history of a key. Of a constant size: the waiting tasks are in the store, here - the cursors.
  *
- * @param waiting  tasks waiting, in order
+ * @param lanes    cursors of the lanes, by priority
  * @param current  the task in progress or retrying after the pause; {@code null} - none
- * @param attempt  number of the attempt of {@code current} in progress or next
- * @param running  the attempt of {@code current} is handed out
- * @param deadline of the attempt in progress, epoch ms
  * @param resumeAt end of the pause, epoch ms
  */
 public record PartitionSnapshot(
-    List<Work> waiting,
-    Work current,
-    int attempt,
-    boolean running,
-    long deadline,
+    List<Lane> lanes,
+    Current current,
     long resumeAt
 ) {
     public PartitionSnapshot {
-        waiting = List.copyOf(waiting);
+        lanes = List.copyOf(lanes);
     }
 
     /**
-     * A task and its requests.
+     * Slots {@code [head, tail)} of a lane wait; a slot whose task moved to another lane waits empty.
      */
-    public record Work(
-        Task task,
-        List<Request> requests
+    public record Lane(
+        long head,
+        long tail
     ) {
-        public Work {
-            requests = List.copyOf(requests);
-        }
+    }
+
+    /**
+     * @param attempt  number of the attempt in progress or next
+     * @param running  the attempt is handed out
+     * @param deadline of the attempt in progress, epoch ms
+     */
+    public record Current(
+        TaskId taskId,
+        Slot slot,
+        int attempt,
+        boolean running,
+        long deadline
+    ) {
     }
 }

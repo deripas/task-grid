@@ -432,10 +432,11 @@ partition. The rules of the pause below still hold, except the one about rejecte
   the correlation id of AMQP). The id of a task is the hash of its payload (`Task.of`); the meta is not part of it -
   the meta of the first request stays (it is of the work: kind, keys). The same payload while the task is in its
   partition joins it (`Joined`): done once, the result goes to every request. The same request again changes nothing;
-  a request id with another task is an error. After the task finished the same payload is a new task: no cache of
-  results. A client that needs its own execution makes the payload differ.
+  a request id with another task is an error *(D38: another request of the client)*. After the task finished the
+  same payload is a new task: no cache of results. A client that needs its own execution makes the payload differ.
 - Events: `Submitted(task, request)`, `Joined(taskId, request)`, `Started(taskId, attempt, deadline)` - no payload,
-  `Ended(taskId, attempt, finished, resumeAt)` - no result. A command of `Partition` returns a `Step`: the events and
+  `Ended(taskId, attempt, finished, resumeAt)` - no result. *(D38: `Queued` without the task, no `Joined`; the tasks
+  and requests in a `TaskStore`.)* A command of `Partition` returns a `Step`: the events and
   the final result with its requests. The Pekko entity delivers that result to the `ResultCallback`s first - other
   commands stashed, at most `delivery-timeout` - and persists the events only then. A failed delivery is decided
   again: a result of a worker fails its `Complete` (the sidecar repeats it), a result of a deadline is decided again
@@ -546,3 +547,30 @@ partition. The rules of the pause below still hold, except the one about rejecte
   inline bodies: nothing is persisted there.
 - The default `INLINE_MAX` of the sidecar stays 512 KiB for nodes without a persistent mailbox (memory mode, the
   compatibility tests); the stand and the integration tests run with `0`.
+
+## D38. Waiting tasks in a store of their own; two lanes
+
+- `Partition` keeps a state of a constant size: the cursors of the lanes (`[head, tail)` of the slots that wait), the
+  task in progress (id, slot, attempt, deadline) and the pause. The events are light: `Queued` (id, slot, the slot it
+  moved from), `Started`, `Ended`; a snapshot is a few numbers, so a key with a million waiting tasks recovers as fast
+  as an empty one. `Joined` is gone: a request joins its task as a row of the store, not as an event.
+- The tasks (payload, meta) and their requests are in `TaskStore` (port, core `queue.store`): `MemoryTaskStore`
+  (memory mode, tests), `CqlTaskStore` (`task-grid-store-cql`, ScyllaDB / Cassandra on `java-driver-core`, no Pekko,
+  no Spring). The partition reads the head of each lane ahead (`prefetch`, not a part of the state, read again after a
+  recovery) and says what it needs (`need` / `loaded`); it does no I/O itself.
+- Order of writes of a submission: stale request rows removed, the task into its slot, the events, the request rows,
+  the slot it left removed. A request row of a waiting slot is therefore always of the task in that slot; rows left
+  by a failure point to slots that are done or moved and are ignored ("stale") - no transactions. A store failure
+  fails the submission (the client repeats it); a task may then run without requests (its result goes nowhere).
+- CQL: `queue_tasks ((partition, lane, bucket), seq)` - a bucket of 1000 slots per database partition, the head read
+  by a slice from a slot number, a bucket that is done dropped by one partition delete (the floor of a lane is its
+  head, or the slot of the task in progress); `queue_requests ((partition, task_id), client, consumer, id)` - a point
+  read when a request comes and when its task finishes. Tables next to the journal (`cql/schema.cql`), the session
+  and the profile (consistency) of the journal plugin.
+- Two lanes by the meta `priority`: `0` (`TaskQueue.FIRST`, "add first") is read before `1` (`NORMAL`, the default),
+  FIFO within a lane; the pause of the partition holds for both. A first request of a task waiting in the normal lane
+  moves it with all its requests to the end of the first lane. url-manager: `POST /fetch` (a caller waiting
+  synchronously) - first, AMQP and gRPC - normal; a field of the request later.
+- The id of a request is of its client: the same id with another task is another request (no index by request id,
+  no error); the same id with the same task changes nothing.
+- The format of the journal changed without a migration (MVP); migrations of the schema - a tool for CQL, later.

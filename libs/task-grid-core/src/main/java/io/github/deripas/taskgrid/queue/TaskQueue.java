@@ -29,6 +29,24 @@ public interface TaskQueue {
     String PARTITION_KEY = "partition-key";
 
     /**
+     * Task meta: the lane of the task in its partition - {@link #FIRST} or {@link #NORMAL} (absent). The tasks of
+     * {@link #FIRST} go before the tasks of {@link #NORMAL} waiting there ("add first"), in the order they came;
+     * the pause of the partition holds for both. A request of {@link #FIRST} for a task waiting in {@link #NORMAL}
+     * moves it there.
+     */
+    String PRIORITY = "priority";
+
+    /**
+     * {@link #PRIORITY}: ahead of the tasks of {@link #NORMAL}.
+     */
+    String FIRST = "0";
+
+    /**
+     * {@link #PRIORITY}: the default, at the end of the partition.
+     */
+    String NORMAL = "1";
+
+    /**
      * Completes when the queue has accepted the request.
      * <ul>
      *   <li>A task whose id is in the queue is not queued again: the request joins it and gets its result; another

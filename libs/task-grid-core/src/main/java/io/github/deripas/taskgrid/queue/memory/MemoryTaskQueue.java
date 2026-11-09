@@ -8,12 +8,17 @@ import io.github.deripas.taskgrid.queue.ResultCallback;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.partition.Partition;
 import io.github.deripas.taskgrid.queue.partition.PartitionEvent;
+import io.github.deripas.taskgrid.queue.partition.Read;
+import io.github.deripas.taskgrid.queue.partition.Release;
 import io.github.deripas.taskgrid.queue.partition.Step;
+import io.github.deripas.taskgrid.queue.partition.Submission;
+import io.github.deripas.taskgrid.queue.store.StoredRequest;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
 import io.github.deripas.taskgrid.task.TaskId;
+import io.github.deripas.taskgrid.task.TaskResult;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
@@ -32,16 +37,22 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Task queue of a single node, in memory: a {@link Partition} per partition key, all of them under one lock; events
- * are applied at once. A task without a partition key gets a partition of its own, without pauses. Pauses and
- * deadlines of attempts end on a timer of its own thread. Queued tasks are lost when the process stops; a final
- * result is delivered once, after the task left the queue.
+ * Task queue of a single node, in memory: a {@link Partition} per partition key, its tasks in a {@link MemoryTaskStore},
+ * all of them under one lock; events are applied at once. A task without a partition key gets a partition of its own,
+ * without pauses. Pauses and deadlines of attempts end on a timer of its own thread. Queued tasks are lost when the
+ * process stops; a final result is delivered once, after the task left the queue.
  */
 @Slf4j
 public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
+    /**
+     * Tasks of a lane a partition reads ahead.
+     */
+    private static final int PREFETCH = 32;
+
     private final Object lock = new Object();
     private final QueueSettings settings;
     private final DelayPolicy delay;
+    private final MemoryTaskStore store = new MemoryTaskStore();
     private final Clock clock = Clock.systemUTC();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
         Thread.ofPlatform().name("memory-task-queue").daemon().factory());
@@ -63,22 +74,35 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
 
     @Override
     public CompletionStage<Void> submit(Task task, Request request) {
-        final Effects effects;
+        final Effects effects = new Effects();
         synchronized (lock) {
             final PartitionKey partitionKey = PartitionKey.of(task.meta());
             final PartitionKey key = keyById.getOrDefault(task.id(), partitionKey != null
                 ? partitionKey
                 : new PartitionKey(UUID.randomUUID().toString()));
-            final Entry entry = partitions.computeIfAbsent(key, k -> new Entry(k, new Partition(partitionKey, settings, delay)));
-            final List<PartitionEvent> events;
+            final Entry entry = partitions.computeIfAbsent(key, k -> new Entry(k, new Partition(partitionKey, settings, delay, PREFETCH)));
+            final Submission submission;
             try {
-                events = entry.partition.submit(task, request, now());
+                submission = entry.partition.submit(task, request, join(store.requests(key, task.id())), now());
             } catch (IllegalArgumentException e) {
                 dropIfIdle(entry);
                 return CompletableFuture.failedFuture(e);
             }
+            join(store.removeRequests(key, task.id(), submission.stale()));
+            if (submission.put() != null) {
+                join(store.put(key, submission.put().slot(), submission.put().task()));
+            }
+            submission.events().forEach(entry.partition::apply);
+            if (submission.put() != null) {
+                entry.partition.added(submission.put());
+            }
+            join(store.putRequests(key, task.id(), submission.requests()));
+            if (submission.moved() != null) {
+                join(store.remove(key, submission.moved()));
+            }
             keyById.put(task.id(), key);
-            effects = run(entry, new Step(events, null));
+            effects.started(entry.partition, submission.events());
+            settle(entry, effects);
         }
         effects.carryOut();
         return CompletableFuture.completedFuture(null);
@@ -86,7 +110,7 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
 
     @Override
     public CompletionStage<Void> complete(AttemptResult result) {
-        final Effects effects;
+        final Effects effects = new Effects();
         synchronized (lock) {
             final PartitionKey key = keyById.get(result.taskId());
             final Entry entry = key == null
@@ -96,7 +120,8 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
                 log.debug("Ignoring result of an unknown task: task={} attempt={}", result.taskId(), result.attempt());
                 return CompletableFuture.completedFuture(null);
             }
-            effects = run(entry, entry.partition.completed(result, now()));
+            run(entry, entry.partition.completed(result, now()), effects);
+            settle(entry, effects);
         }
         effects.carryOut();
         return CompletableFuture.completedFuture(null);
@@ -128,12 +153,13 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
     }
 
     private void tick(Entry entry) {
-        final Effects effects;
+        final Effects effects = new Effects();
         synchronized (lock) {
             if (partitions.get(entry.key) != entry) {
                 return;
             }
-            effects = run(entry, entry.partition.tick(now()));
+            run(entry, entry.partition.tick(now()), effects);
+            settle(entry, effects);
         }
         effects.carryOut();
     }
@@ -143,20 +169,41 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
      * may call the queue again at once. Nothing to persist: the final result is delivered after the events, once.
      * Under the lock.
      */
-    private Effects run(Entry entry, Step step) {
-        final Effects effects = new Effects(step.finished());
-        for (PartitionEvent event : step.events()) {
-            entry.partition.apply(event);
-            switch (event) {
-                case PartitionEvent.Started started -> effects.started.add(entry.partition.attempt(started));
-                case PartitionEvent.Ended ended when ended.finished() -> keyById.remove(ended.taskId());
-                default -> {
-                }
-            }
+    private void run(
+        Entry entry,
+        Step step,
+        Effects effects
+    ) {
+        final Step.Finished finished = step.finished();
+        final List<StoredRequest> delivered = finished == null
+            ? List.of()
+            : join(store.requests(entry.key, finished.result().taskId())).stream()
+                .filter(request -> request.slot().equals(finished.slot()))
+                .toList();
+        step.events().forEach(entry.partition::apply);
+        if (finished != null) {
+            final TaskId taskId = finished.result().taskId();
+            join(store.removeRequests(entry.key, taskId, delivered.stream().map(r -> r.request().id()).toList()));
+            keyById.remove(taskId);
+            effects.finished.add(new Delivery(finished.result(), delivered.stream().map(StoredRequest::request).toList()));
+        }
+        effects.started(entry.partition, step.events());
+    }
+
+    /**
+     * After a command: reads what the partition needs (and decides again), releases the done slots, sets the timer.
+     * Under the lock.
+     */
+    private void settle(Entry entry, Effects effects) {
+        for (Read read = entry.partition.need(); read != null; read = entry.partition.need()) {
+            entry.partition.loaded(read, join(store.read(entry.key, read.lane(), read.from(), read.to(), read.limit())));
+            run(entry, entry.partition.tick(now()), effects);
+        }
+        for (Release release : entry.partition.release()) {
+            join(store.release(entry.key, release.lane(), release.from(), release.to()));
         }
         schedule(entry);
         dropIfIdle(entry);
-        return effects;
     }
 
     /**
@@ -204,16 +251,23 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
      */
     private final class Effects {
         private final List<Attempt> started = new ArrayList<>(1);
-        private final Step.Finished finished;
+        private final List<Delivery> finished = new ArrayList<>(1);
 
-        Effects(Step.Finished finished) {
-            this.finished = finished;
+        /**
+         * Under the lock, after the events are applied.
+         */
+        void started(Partition partition, List<PartitionEvent> events) {
+            for (PartitionEvent event : events) {
+                if (event instanceof PartitionEvent.Started start) {
+                    started.add(partition.attempt(start));
+                }
+            }
         }
 
         void carryOut() {
-            if (finished != null) {
+            for (Delivery delivery : finished) {
                 for (ResultCallback callback : callbacks) {
-                    deliver(callback, finished);
+                    deliver(callback, delivery);
                 }
             }
             for (Attempt attempt : started) {
@@ -228,11 +282,11 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
         }
     }
 
-    private static void deliver(ResultCallback callback, Step.Finished finished) {
-        final TaskId taskId = finished.result().taskId();
+    private static void deliver(ResultCallback callback, Delivery delivery) {
+        final TaskId taskId = delivery.result().taskId();
         final CompletionStage<Void> delivered;
         try {
-            delivered = callback.finished(finished.result(), finished.requests());
+            delivered = callback.finished(delivery.result(), delivery.requests());
         } catch (RuntimeException e) {
             log.error("Result callback failed: task={}", taskId, e);
             return;
@@ -242,6 +296,19 @@ public final class MemoryTaskQueue implements TaskQueue, AutoCloseable {
                 log.error("Result callback failed: task={}", taskId, error);
             }
         });
+    }
+
+    private static <T> T join(CompletionStage<T> stage) {
+        return stage.toCompletableFuture().join();
+    }
+
+    /**
+     * A final result and the requests it goes to.
+     */
+    private record Delivery(
+        TaskResult result,
+        List<Request> requests
+    ) {
     }
 
     /**

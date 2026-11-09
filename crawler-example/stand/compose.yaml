@@ -167,7 +167,7 @@ services:
       timeout: 10s
       retries: 60
       start_period: 20s
-  # keyspaces and tables of the journal (autocreate of the plugin races with the first recoveries)
+  # keyspaces and tables of the journal and the task store (autocreate of the plugin races with the first recoveries)
   scylla-init:
     image: scylladb/scylla:2026.3
     profiles: [cluster]

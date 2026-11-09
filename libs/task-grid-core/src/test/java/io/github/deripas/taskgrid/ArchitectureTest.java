@@ -19,6 +19,9 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
  *         ↓                                           (worker.local: Handler)
  *   queue.partition  Partition, PartitionEvent - event-sourced state machine of a partition, shared by the queue
  *                    engines (in-memory here, Pekko in its own library)
+ *         ↓
+ *   queue.store    TaskStore - port of the waiting tasks and their requests, kept apart from the light state of
+ *                  a partition; implemented in memory here, on CQL in its own library
  *   dispatch       Dispatcher - connects a queue to a worker through their ports, nobody sees it
  *
  *   queue    TaskQueue, DelayPolicy, callbacks      worker   Worker, AttemptCallback, Assignment
@@ -44,6 +47,7 @@ class ArchitectureTest {
         .layer("worker").definedBy(BASE + ".worker")
         .layer("queue").definedBy(BASE + ".queue")
         .layer("queue.partition").definedBy(BASE + ".queue.partition..")
+        .layer("queue.store").definedBy(BASE + ".queue.store..")
         .layer("dispatch").definedBy(BASE + ".dispatch..")
         .layer("worker.local").definedBy(BASE + ".worker.local..")
         .layer("queue.memory").definedBy(BASE + ".queue.memory..")
@@ -56,13 +60,16 @@ class ArchitectureTest {
         .whereLayer("queue.memory").mayNotBeAccessedByAnyLayer()
         .whereLayer("worker.local").mayNotBeAccessedByAnyLayer()
         .whereLayer("dispatch").mayNotBeAccessedByAnyLayer()
-        .whereLayer("queue").mayOnlyBeAccessedByLayers("queue.memory", "queue.partition", "dispatch", "mailbox", "gateway")
+        .whereLayer("queue").mayOnlyBeAccessedByLayers(
+            "queue.memory", "queue.partition", "queue.store", "dispatch", "mailbox", "gateway")
         // public: the engines of other libraries (Pekko) run the same state machine
         .whereLayer("queue.partition").mayOnlyBeAccessedByLayers("queue.memory")
+        // public: implemented by other libraries (CQL)
+        .whereLayer("queue.store").mayOnlyBeAccessedByLayers("queue.partition", "queue.memory")
         .whereLayer("worker").mayOnlyBeAccessedByLayers("worker.local", "dispatch")
         .whereLayer("task").mayOnlyBeAccessedByLayers(
-            "queue", "worker", "dispatch", "queue.partition", "queue.memory", "worker.local", "mailbox", "mailbox.memory",
-            "gateway");
+            "queue", "worker", "dispatch", "queue.partition", "queue.store", "queue.memory", "worker.local", "mailbox",
+            "mailbox.memory", "gateway");
 
     /**
      * Core is reusable in any environment: the JDK plus a short, explicit list of libraries.

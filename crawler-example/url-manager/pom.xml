@@ -52,6 +52,11 @@
             <groupId>io.github.deripas</groupId>
             <artifactId>task-grid-queue-pekko</artifactId>
         </dependency>
+        <!-- the waiting fetches and their requests in ScyllaDB, next to the journal -->
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-store-cql</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.apache.pekko</groupId>
             <artifactId>pekko-persistence-cassandra_${scala.binary.version}</artifactId>

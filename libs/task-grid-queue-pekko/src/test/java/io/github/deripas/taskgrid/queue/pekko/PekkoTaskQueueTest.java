@@ -6,6 +6,7 @@ import io.github.deripas.taskgrid.dispatch.Dispatcher;
 import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
+import io.github.deripas.taskgrid.queue.memory.MemoryTaskStore;
 import io.github.deripas.taskgrid.queue.partition.PartitionSnapshot;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
@@ -60,12 +61,13 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The queue on a one-node cluster with the journal and snapshots in memory. Every message, event and snapshot goes
- * through its serializer, as between nodes and into a real journal.
+ * The queue on a one-node cluster with the journal, snapshots and the task store in memory. Every message, event and
+ * snapshot goes through its serializer, as between nodes and into a real journal.
  */
 class PekkoTaskQueueTest {
     private static final Duration PAUSE = Duration.ofMillis(300);
@@ -74,6 +76,7 @@ class PekkoTaskQueueTest {
 
     private final Map<String, CompletableFuture<TaskResult>> results = new ConcurrentHashMap<>();
     private final BlockingQueue<Attempt> ready = new LinkedBlockingQueue<>();
+    private final MemoryTaskStore store = new MemoryTaskStore();
     private ActorTestKit testKit;
     private PekkoTaskQueue queue;
 
@@ -112,6 +115,33 @@ class PekkoTaskQueueTest {
         final CompletionException error = assertThrows(CompletionException.class,
             () -> queue.submit(other, request("x")).toCompletableFuture().join());
         assertInstanceOf(IllegalArgumentException.class, error.getCause());
+    }
+
+    /**
+     * "Add first": waiting tasks of the first lane go before the waiting tasks of the normal one; a first request of
+     * a waiting normal task moves it there.
+     */
+    @Test
+    void firstTasksGoBeforeTheOthers() throws InterruptedException {
+        start(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
+        submit(task("a", "a.com"));
+        submit(task("b", "a.com"));
+        submit(task("c", "a.com"));
+        final Task first = new Task(new TaskId("d"), Blob.of(new byte[]{4}),
+            Map.of(TaskQueue.PARTITION_KEY, "a.com", TaskQueue.PRIORITY, TaskQueue.FIRST));
+        submit(first);
+        final Task moved = new Task(new TaskId("c"), Blob.of("c".getBytes(StandardCharsets.UTF_8)),
+            Map.of(TaskQueue.PARTITION_KEY, "a.com", TaskQueue.PRIORITY, TaskQueue.FIRST));
+        queue.submit(moved, request("c-first")).toCompletableFuture().join();
+
+        final List<String> order = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            final Attempt attempt = take();
+            order.add(attempt.task().id().value());
+            queue.complete(AttemptResult.done(attempt, Blob.of(new byte[0]))).toCompletableFuture().join();
+        }
+        assertEquals(List.of("a", "d", "c", "b"), order);
+        assertEquals(result("c"), result("c-first"));
     }
 
     /**
@@ -233,8 +263,10 @@ class PekkoTaskQueueTest {
         // the empty state is the last snapshot: the next recovery reads only it
         final List<Pair<SnapshotMeta, Object>> snapshots = SnapshotTestKit.create(testKit.system())
             .persistedInStorage(PersistenceId.of(PartitionEntity.TYPE_KEY.name(), entity).id());
-        assertEquals(new PartitionSnapshot(List.of(), null, 0, false, 0, snapshotOf(snapshots).resumeAt()),
-            snapshotOf(snapshots));
+        final PartitionSnapshot empty = snapshotOf(snapshots);
+        assertNull(empty.current());
+        empty.lanes().forEach(lane -> assertEquals(lane.head(), lane.tail()));
+        assertTrue(store.isEmpty(), "the slots released, the requests removed");
 
         submit(task("a2", "a.com"));
         queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
@@ -281,7 +313,7 @@ class PekkoTaskQueueTest {
 
     private void start(QueueSettings settings, DelayPolicy delay) {
         testKit = ActorTestKit.create("queue", config());
-        queue = PekkoTaskQueue.start(testKit.system(), settings, delay);
+        queue = PekkoTaskQueue.start(testKit.system(), settings, delay, store);
         queue.onReady(ready::add);
         queue.onResult((result, requests) -> {
             requests.forEach(request -> future(request.id().id().value()).complete(result));

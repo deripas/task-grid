@@ -1,30 +1,24 @@
 package io.github.deripas.taskgrid.queue.partition;
 
-import io.github.deripas.taskgrid.task.Request;
-import io.github.deripas.taskgrid.task.Task;
+import io.github.deripas.taskgrid.queue.store.Slot;
 import io.github.deripas.taskgrid.task.TaskId;
 
 /**
- * What happened to a partition. Decisions are inside the events (deadlines, the end of the pause): replaying them
- * gives the same state whatever the settings and the clock are by then. Results are not here: a final result leaves
- * the partition before its {@link Ended} is written.
+ * What happened to a partition: light events, without payloads and requests (those are in the
+ * {@link io.github.deripas.taskgrid.queue.store.TaskStore}). Decisions are inside the events (slots, deadlines, the end
+ * of the pause): replaying them gives the same state whatever the settings and the clock are by then. Results are not
+ * here: a final result leaves the partition before its {@link Ended} is written.
  */
 public sealed interface PartitionEvent {
     /**
-     * The task joined the end of the partition, asked for by the request.
+     * The task is written into the slot at the end of its lane.
+     *
+     * @param from the slot it moved from to a lane of a higher priority; {@code null} - a new task
      */
-    record Submitted(
-        Task task,
-        Request request
-    ) implements PartitionEvent {
-    }
-
-    /**
-     * Another request of a task already in the partition: it gets the same result.
-     */
-    record Joined(
+    record Queued(
         TaskId taskId,
-        Request request
+        Slot slot,
+        Slot from
     ) implements PartitionEvent {
     }
 
@@ -34,6 +28,7 @@ public sealed interface PartitionEvent {
      */
     record Started(
         TaskId taskId,
+        Slot slot,
         int attempt,
         long deadline
     ) implements PartitionEvent {

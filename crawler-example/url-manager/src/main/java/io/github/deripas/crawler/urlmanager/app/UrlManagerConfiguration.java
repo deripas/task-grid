@@ -1,5 +1,6 @@
 package io.github.deripas.crawler.urlmanager.app;
 
+import com.datastax.oss.driver.api.core.CqlSession;
 import io.github.deripas.crawler.urlmanager.amqp.RabbitRequests;
 import io.github.deripas.crawler.urlmanager.api.FetchController;
 import io.github.deripas.crawler.urlmanager.blob.S3BlobReader;
@@ -28,12 +29,15 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskQueue;
 import io.github.deripas.taskgrid.queue.pekko.PekkoTaskQueue;
+import io.github.deripas.taskgrid.queue.store.TaskStore;
+import io.github.deripas.taskgrid.store.cql.CqlTaskStore;
 import io.github.deripas.taskgrid.task.ConsumerId;
 import io.github.deripas.taskgrid.worker.remote.RemoteSettings;
 import io.github.deripas.taskgrid.worker.remote.RemoteWorker;
 import io.github.deripas.taskgrid.worker.remote.grpc.NodeService;
 import io.grpc.BindableService;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.pekko.stream.connectors.cassandra.javadsl.CassandraSessionRegistry;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
@@ -220,6 +224,16 @@ public class UrlManagerConfiguration {
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(name = "url-manager.queue", havingValue = "cluster")
     static class Cluster {
+        /**
+         * Slots of a lane of a host in one partition of ScyllaDB.
+         */
+        private static final int BUCKET_SIZE = 1000;
+        /**
+         * The journal plugin: its session, its keyspace and its profile (consistency) serve the task store too.
+         */
+        private static final String JOURNAL = "pekko.persistence.cassandra";
+        private static final String JOURNAL_PROFILE = "pekko-persistence-cassandra-profile";
+
         @Bean
         PekkoCluster pekkoCluster(UrlManagerProperties properties) {
             log.info("Cluster mode: tasks and boxes in the Pekko cluster");
@@ -227,8 +241,24 @@ public class UrlManagerConfiguration {
         }
 
         @Bean
-        PekkoTaskQueue taskQueue(PekkoCluster cluster, UrlManagerProperties properties) {
-            return PekkoTaskQueue.start(cluster.system(), settings(properties), DelayPolicy.fixed(properties.crawlDelay()));
+        PekkoTaskQueue taskQueue(
+            PekkoCluster cluster,
+            UrlManagerProperties properties,
+            TaskStore store
+        ) {
+            return PekkoTaskQueue.start(cluster.system(), settings(properties), DelayPolicy.fixed(properties.crawlDelay()), store);
+        }
+
+        /**
+         * The waiting fetches and their requests, next to the journal (cql/schema.cql); the journal keeps the light
+         * events of the partitions only. Waits for ScyllaDB at start.
+         */
+        @Bean
+        TaskStore taskStore(PekkoCluster cluster) {
+            final CqlSession session = CassandraSessionRegistry.get(cluster.system()).sessionFor(JOURNAL).underlying()
+                .toCompletableFuture().join();
+            final String keyspace = cluster.system().settings().config().getString(JOURNAL + ".journal.keyspace");
+            return CqlTaskStore.create(session, new CqlTaskStore.Settings(keyspace, BUCKET_SIZE, JOURNAL_PROFILE));
         }
 
         @Bean

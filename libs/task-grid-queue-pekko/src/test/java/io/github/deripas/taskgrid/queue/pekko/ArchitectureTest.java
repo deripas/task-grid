@@ -15,7 +15,8 @@ import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
  *   pekko          PekkoTaskQueue (port TaskQueue), PartitionEntity (sharded event-sourced engine of a Partition),
  *                  Receivers (callbacks of the node)
  *     ↓
- *   core           task, queue, queue.partition of task-grid-core (not its implementations, not worker)
+ *   core           task, queue, queue.partition, queue.store (the port of the tasks of the partitions, given by the
+ *                  application) of task-grid-core (not its implementations, not worker)
  * </pre>
  * Jackson for the types of the core - task-grid-pekko-core.
  * The application creates the actor system (cluster, journal) and connects the queue to a worker (Dispatcher).
@@ -40,7 +41,7 @@ class ArchitectureTest {
     static final ArchRule ENGINE_DEPENDENCIES = classes().that().resideInAPackage(BASE)
         .should().onlyDependOnClassesThat().resideInAnyPackage(
             "java..", "org.slf4j..", "lombok..", "org.apache.pekko..", "com.typesafe.config..", "scala..",
-            CORE + ".task", CORE + ".queue", CORE + ".queue.partition", BASE);
+            CORE + ".task", CORE + ".queue", CORE + ".queue.partition", CORE + ".queue.store", BASE);
 
     @ArchTest
     static final ArchRule NO_JACKSON = noClasses().should().dependOnClassesThat().resideInAnyPackage("com.fasterxml.jackson..");

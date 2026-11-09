@@ -6,6 +6,7 @@ import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.ReadyCallback;
 import io.github.deripas.taskgrid.queue.ResultCallback;
 import io.github.deripas.taskgrid.queue.TaskQueue;
+import io.github.deripas.taskgrid.queue.store.TaskStore;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Request;
 import io.github.deripas.taskgrid.task.Task;
@@ -27,7 +28,9 @@ import java.util.concurrent.CompletionStage;
  * Persistent task queue of a Pekko cluster: each partition is a sharded event-sourced entity
  * ({@code PartitionEntity}) on some node of the cluster, recovered on another one if its node is gone.
  * <ul>
- *   <li>{@link #submit} completes when the task is in the journal.</li>
+ *   <li>{@link #submit} completes when the task is in the journal and its request in the {@link TaskStore}; the
+ *   journal keeps only light events, the tasks and their requests are in the store (in production on CQL, the same
+ *   database as the journal).</li>
  *   <li>Ready attempts go to the {@link ReadyCallback}s of the node where their partition lives; connect them to
  *   a worker of that node ({@code Dispatcher}).</li>
  *   <li>{@link #complete} may be called on any node: the partition is found by the partition key in the meta of the
@@ -53,11 +56,12 @@ public final class PekkoTaskQueue implements TaskQueue {
     public static PekkoTaskQueue start(
         ActorSystem<?> system,
         QueueSettings settings,
-        DelayPolicy delay
+        DelayPolicy delay,
+        TaskStore store
     ) {
         final Config config = system.settings().config().getConfig("task-grid.queue.pekko");
         final Receivers receivers = new Receivers();
-        final PartitionEntity.Settings entity = new PartitionEntity.Settings(settings, delay,
+        final PartitionEntity.Settings entity = new PartitionEntity.Settings(settings, delay, store, config.getInt("prefetch"),
             config.getDuration("redeliver-after"), config.getDuration("delivery-timeout"), config.getInt("snapshot-every"),
             config.getDuration("idle-timeout"));
         final ClusterSharding sharding = ClusterSharding.get(system);
@@ -85,9 +89,7 @@ public final class PekkoTaskQueue implements TaskQueue {
                 final Throwable cause = error instanceof CompletionException
                     ? error.getCause()
                     : error;
-                return CompletableFuture.<Void>failedFuture(cause instanceof StatusReply.ErrorMessage rejected
-                    ? new IllegalArgumentException(rejected.getMessage())
-                    : cause);
+                return CompletableFuture.<Void>failedFuture(failure(cause));
             })
             .thenCompose(stage -> stage);
     }
@@ -107,5 +109,17 @@ public final class PekkoTaskQueue implements TaskQueue {
     @Override
     public void onResult(ResultCallback callback) {
         receivers.onResult(callback);
+    }
+
+    /**
+     * A refusal of the partition - {@link IllegalArgumentException}, a failure of the store - {@link IllegalStateException}.
+     */
+    private static Throwable failure(Throwable cause) {
+        if (!(cause instanceof StatusReply.ErrorMessage error)) {
+            return cause;
+        }
+        return error.getMessage().startsWith(PartitionEntity.REFUSED)
+            ? new IllegalArgumentException(error.getMessage().substring(PartitionEntity.REFUSED.length()))
+            : new IllegalStateException(error.getMessage());
     }
 }

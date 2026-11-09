@@ -13,6 +13,7 @@ libs/                      reusable task-grid libraries, no Spring
   task-grid-worker-remote/ Worker for handlers behind handler-sidecar: remote.proto (shared with Go), credits, gRPC
   task-grid-pekko-core/    what the Pekko libraries share: Jackson for the types of the core
   task-grid-queue-pekko/   persistent queue of a Pekko cluster: a partition is a sharded event-sourced entity
+  task-grid-store-cql/     the waiting tasks of queue partitions and their requests in ScyllaDB / Cassandra (TaskStore)
   task-grid-mailbox-pekko/ mailboxes of a Pekko cluster: a box is a sharded event-sourced entity, subscribers on any node
   task-grid-gateway-grpc/  clients over gRPC: gateway.proto, a stream of the results of a box, ack
   task-grid-gateway-amqp/  clients over RabbitMQ (amqp-client): request messages, replies to reply_to, ack after-reply

@@ -85,15 +85,16 @@ class ArchitectureTest {
         .should().dependOnClassesThat().resideInAnyPackage(
             TASK_GRID + ".queue.memory..", TASK_GRID + ".mailbox.memory..", TASK_GRID + ".worker.remote..", TASK_GRID + ".worker.local..",
             TASK_GRID + ".dispatch..", TASK_GRID + ".queue.pekko..", TASK_GRID + ".mailbox.pekko..", TASK_GRID + ".gateway.grpc..",
-            TASK_GRID + ".gateway.amqp..");
+            TASK_GRID + ".gateway.amqp..", TASK_GRID + ".store.cql..");
 
     /**
-     * The cluster is a matter of the assembly: the use case and the adapters see only the TaskQueue port.
+     * The cluster is a matter of the assembly: the use case and the adapters see only the TaskQueue port; the task store
+     * gets the session of the journal there.
      */
     @ArchTest
     static final ArchRule PEKKO_ONLY_IN_APP = noClasses()
         .that().resideOutsideOfPackage(BASE + ".app..")
-        .should().dependOnClassesThat().resideInAnyPackage("org.apache.pekko..", "com.typesafe.config..");
+        .should().dependOnClassesThat().resideInAnyPackage("org.apache.pekko..", "com.typesafe.config..", "com.datastax..");
 
     @ArchTest
     static final ArchRule NO_SPRING_IN_DOMAIN_AND_OUTBOUND_ADAPTERS = noClasses()
