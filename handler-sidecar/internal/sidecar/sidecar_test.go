@@ -295,6 +295,19 @@ func startWith(
 	blobs *fakeBlobs,
 ) *harness {
 	t.Helper()
+	return startInline(t, nodes, capacity, drainTimeout, inlineMax, blobs)
+}
+
+// startInline - with the inline limit of answers.
+func startInline(
+	t *testing.T,
+	nodes []*fakeNode,
+	capacity int,
+	drainTimeout time.Duration,
+	inline int,
+	blobs *fakeBlobs,
+) *harness {
+	t.Helper()
 	h, addr := handlertest.Serve(t)
 	hc, err := handler.New(handler.Config{Target: addr, Method: handlertest.Method, Timeout: 10 * time.Second, MaxResponse: 1 << 20})
 	if err != nil {
@@ -307,7 +320,7 @@ func startWith(
 		WorkerID:        "worker-1",
 		Kind:            "echo",
 		Capacity:        capacity,
-		InlineMax:       inlineMax,
+		InlineMax:       inline,
 		RetryInterval:   20 * time.Millisecond,
 		DrainTimeout:    drainTimeout,
 		ResolveInterval: 20 * time.Millisecond,
@@ -598,6 +611,21 @@ func TestAnswerAboveInlineMaxGoesToBlobStorage(t *testing.T) {
 	stored := blobs.puts[ref.Location]
 	if ref.Size != int64(len(stored)) || ref.Sha256 != "sha" || handlertest.Decode(t, stored).Data != "big" {
 		t.Fatalf("ref %v, stored %d bytes", ref, len(stored))
+	}
+}
+
+func TestEveryAnswerGoesToBlobStorageWithoutInline(t *testing.T) {
+	n := startNode(t)
+	blobs := &fakeBlobs{puts: map[string][]byte{}}
+	startInline(t, []*fakeNode{n}, 1, wait, 0, blobs)
+	n.push(attempt(t, "t1", handlertest.Call{Data: "small"}))
+	r := n.result(t)
+	ref := r.GetBlob()
+	if r.Status != remotev1.Status_DONE || ref == nil || len(r.GetBody()) != 0 {
+		t.Fatalf("result %v", r)
+	}
+	if handlertest.Decode(t, blobs.puts[ref.Location]).Data != "small" {
+		t.Fatalf("stored %d bytes", len(blobs.puts[ref.Location]))
 	}
 }
 

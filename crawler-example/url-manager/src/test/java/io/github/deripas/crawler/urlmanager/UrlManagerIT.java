@@ -73,8 +73,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End to end: client -> url-manager (this JVM: Spring application, in-memory task-grid node) -> handler-sidecar
- * (the real image) -> fetcher (this JVM) -> site (WireMock); pages above the inline limit of the sidecar go through
- * SeaweedFS. Requests come over HTTP and over RabbitMQ. Needs Docker; run by {@code make it}.
+ * (the real image) -> fetcher (this JVM) -> site (WireMock); every page goes through SeaweedFS
+ * ({@code INLINE_MAX=0}: the persistent mailbox of the cluster keeps references only). Requests come over HTTP and
+ * over RabbitMQ. Needs Docker; run by {@code make it}.
  */
 class UrlManagerIT {
     private static final Duration WAIT = Duration.ofSeconds(30);
@@ -186,7 +187,7 @@ class UrlManagerIT {
     }
 
     /**
-     * 8 MiB: above the inline limit of the sidecar and the inbound limit of the node - read back from SeaweedFS.
+     * 8 MiB: above the inbound limit of the node - read back from SeaweedFS.
      */
     @Test
     void largePageGoesThroughBlobStorage() throws Exception {
@@ -487,7 +488,7 @@ class UrlManagerIT {
                 "WORKER_ID", workerId,
                 "KIND", "fetch",
                 "CAPACITY", "4",
-                "INLINE_MAX", String.valueOf(64 << 10),
+                "INLINE_MAX", "0",
                 "BLOB_S3_ENDPOINT", "seaweedfs:" + S3_PORT,
                 "BLOB_PREFIX", "it/"))
             .waitingFor(Wait.forLogMessage(".*session open.*", 1).withStartupTimeout(WAIT));

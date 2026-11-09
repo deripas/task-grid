@@ -82,6 +82,8 @@ x-sidecar-env: &sidecar-env
   CAPACITY: "4"
   BLOB_S3_ENDPOINT: seaweedfs:8333
   BLOB_PREFIX: stand/
+  # every page goes to blob storage: the journal of the cluster keeps references only
+  INLINE_MAX: "0"
 
 services:
   url-manager-memory-1:
@@ -193,21 +195,23 @@ services:
       <<: *sidecar-env
       WORKER_ID: fetcher-2
 
-  # large pages of the sidecars, read back by url-manager
+  # the pages of the sidecars, read back by url-manager; they expire by the lifecycle rule of the bucket (1 day)
   seaweedfs:
     image: chrislusf/seaweedfs:4.48
     command: server -s3 -dir=/data -master.volumeSizeLimitMB=64 -volume.max=0
   seaweedfs-init:
     image: curlimages/curl:8.11.1
     entrypoint: ["/bin/sh", "-c"]
-    # the bucket, then a probe write: the port is open before the S3 gateway and the volumes are ready
+    # the bucket, then a probe write: the port is open before the S3 gateway and the volumes are ready; then the TTL
     command:
       - >-
         until curl -s -o /dev/null -X PUT http://seaweedfs:8333/results
         && curl -sf -o /dev/null -X PUT --data probe http://seaweedfs:8333/results/probe; do sleep 1; done
+        && curl -sf -o /dev/null -X PUT 'http://seaweedfs:8333/results?lifecycle'
+        --data '<LifecycleConfiguration><Rule><ID>ttl</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>'
     depends_on: [seaweedfs]
 
-  # the sites to crawl: any path of site-a ... site-e is a small page after 100 ms, /large - 600 KB (to blob storage)
+  # the sites to crawl: any path of site-a ... site-e is a small page after 100 ms, /large - 600 KB
   site:
     image: wiremock/wiremock:3.13.2
     ports: ["8090:8080"] # admin API: /__admin/requests - the journal (Host, time) shows the crawl-delay

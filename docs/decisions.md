@@ -519,7 +519,8 @@ partition. The rules of the pause below still hold, except the one about rejecte
   the compiler does not let one id stand for another. `toString()` is the value, so logs do not change.
 - `ClientId` and `ConsumerId` (`task`) - a client and one of its consumers: the box of `RequestId`; the client
   has no `/` (the separator of the key of a box). A node waiting for its callers is a consumer too (`Gateway`,
-  `url-manager.node-id`). `TaskId` (`task`) - the id of a task in the queue, usually the hash of the payload (`TaskId.of`). `ClientTaskId`
+  `url-manager.node-id`).
+- `TaskId` (`task`) - the id of a task in the queue, usually the hash of the payload (`TaskId.of`). `ClientTaskId`
   (`task`) - the id a client gives its request, the third part of `RequestId`; the key of its result in the box,
   acknowledged by it. The two are different values: requests of several clients with the same payload are one task.
 - `PartitionKey` (`queue`) and `Kind` (`worker`) - the values of the meta keys `partition-key` and `kind`
@@ -528,4 +529,20 @@ partition. The rules of the pause below still hold, except the one about rejecte
   sidecars in the allocator) stay strings.
 - Protocols (proto, AMQP properties) keep strings: adapters translate at their border. `TaskCodec.reply` gets the id
   of the request on its transport (the correlation id of an AMQP message), so it stays a string.
-- The journal is unchanged: `TaskGridJacksonModule` writes `TaskId`, `ClientId`, `ConsumerId` and `ClientTaskId` as plain strings.
+- The journal is unchanged: `TaskGridJacksonModule` writes `TaskId`, `ClientId`, `ConsumerId` and `ClientTaskId` as
+  plain strings.
+
+## D37. Event sourcing keeps light data only; results are references to blob storage
+
+- The journal and the snapshots of the Pekko entities hold metadata and state only; content lives elsewhere: results
+  in blob storage (S3), the payloads of waiting requests - in tables of their own (roadmap 16b). A body inline in an
+  event is copied into every snapshot taken while it waits: a full box of large pages makes a snapshot of hundreds of
+  MB, above the largest mutation of Scylla.
+- A result is always a reference (`Blob.Ref`): handler-sidecar with `INLINE_MAX=0` puts every answer into the bucket
+  (`0` needs `BLOB_S3_ENDPOINT`); one object serves every request of the task. The objects expire by a lifecycle rule
+  of the bucket, not shorter than the ttl of the boxes; nothing deletes them one by one.
+- `PekkoMailbox` does not store a result with an inline body: the request gets `FAILED` with the reason and an error
+  is logged. Refusing the delivery instead would hold the partition of the task with retries. `MemoryMailbox` keeps
+  inline bodies: nothing is persisted there.
+- The default `INLINE_MAX` of the sidecar stays 512 KiB for nodes without a persistent mailbox (memory mode, the
+  compatibility tests); the stand and the integration tests run with `0`.

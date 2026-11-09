@@ -70,8 +70,17 @@ func TestSizes(t *testing.T) {
 	required(t)
 	t.Setenv("MAX_RESPONSE", "1GiB")
 	t.Setenv("INLINE_MAX", "0")
+	t.Setenv("BLOB_S3_ENDPOINT", "s3:8333")
 	if c, err := Load(); err != nil || c.Handler.MaxResponse != 1<<30 || c.Sidecar.InlineMax != 0 {
 		t.Fatalf("MAX_RESPONSE=1GiB, INLINE_MAX=0: %v, %v, %v", c.Handler.MaxResponse, c.Sidecar.InlineMax, err)
+	}
+}
+
+func TestNoInlineNeedsBlobStorage(t *testing.T) {
+	required(t)
+	t.Setenv("INLINE_MAX", "0")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "BLOB_S3_ENDPOINT") {
+		t.Fatalf("err %v, want BLOB_S3_ENDPOINT error", err)
 	}
 }
 

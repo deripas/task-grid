@@ -56,7 +56,7 @@ class StandIT {
     private static final Duration JITTER = Duration.ofMillis(50);
     private static final List<String> HOSTS = List.of("site-a", "site-b", "site-c", "site-d", "site-e");
     private static final int PAGES = 8;
-    // /large of the site: above INLINE_MAX of the sidecar, the page goes through blob storage
+    // /large of the site: a page larger than the small ones, through blob storage like every page
     private static final int LARGE = 600_000;
     private static final String EXCHANGE = "url-manager.fetch";
     private static final int AMQP_PORT = 5672;

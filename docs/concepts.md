@@ -50,7 +50,7 @@ the result may arrive at another node than the one that assigned it.
 | **Attempt status** | How an attempt ended. `DONE` - there is a result; domain errors (HTTP 404) are `DONE` too, they are content. `FAILED` - final, no retry. `RETRY` - technical failure, the attempt counts. Later statuses come with their mechanisms: `RATE_LIMITED` with pauses per key, `RELEASED` with drain. |
 | **Task status** | Final status for the client: `DONE` or `FAILED` (final failure or attempts exhausted). |
 | **Task result** | Final result of a task: status, body or error, meta of the task plus keys added on the way (`attempts`). |
-| **Blob** | Bytes of a payload or result: inline (in heap) or a reference to blob storage; size and SHA-256 hash of the content. The domain type does no I/O; reading a reference is the job of an adapter. |
+| **Blob** | Bytes of a payload or result: inline (in heap) or a reference to blob storage (results of a persistent mailbox - references only, D37); size and SHA-256 hash of the content. The domain type does no I/O; reading a reference is the job of an adapter. |
 
 ## Meta
 

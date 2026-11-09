@@ -5,6 +5,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -91,6 +92,10 @@ func Load() (Config, error) {
 	c.Sidecar.InlineMax, err = parseSize(env("INLINE_MAX", "512KiB"))
 	if err != nil || c.Sidecar.InlineMax > maxInline || c.Sidecar.InlineMax > c.Handler.MaxResponse {
 		return c, fmt.Errorf("INLINE_MAX: %q, want <= 4MiB and <= MAX_RESPONSE", env("INLINE_MAX", ""))
+	}
+	// 0 - every answer goes to blob storage: without it no answer would get through
+	if c.Sidecar.InlineMax == 0 && c.Blob.Endpoint == "" {
+		return c, errors.New("INLINE_MAX: 0 needs blob storage, BLOB_S3_ENDPOINT is not set")
 	}
 	if c.Blob.Secure, err = strconv.ParseBool(env("BLOB_S3_SECURE", "false")); err != nil {
 		return c, fmt.Errorf("BLOB_S3_SECURE: %w", err)

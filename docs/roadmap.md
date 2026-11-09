@@ -82,6 +82,16 @@ Agreed decisions - [decisions.md](decisions.md), layout - [structure.md](structu
      from a client to a worker; `task-grid-gateway-amqp` on amqp-client (after-reply and after-submit, publisher
      confirms, automatic recovery), the id of a request - the hash of its message; url-manager gives the codec of
      `crawler.urlmanager.v1` and the Spring lifecycle (D35).
-   - `[x]` **15c. Typed ids.** `TaskId`, `ClientId`, `ConsumerId`, `ClientTaskId`, `PartitionKey`, `Kind`, `WorkerId` instead of strings in the
-     domain, the engines and the gateways; protocols and the journal format unchanged (D36).
-16. `[ ]` **Later.** Spring Boot starter, more metrics (queue, attempts).
+   - `[x]` **15c. Typed ids.** `TaskId`, `ClientId`, `ConsumerId`, `ClientTaskId`, `PartitionKey`, `Kind`,
+     `WorkerId` instead of strings in the domain, the engines and the gateways; protocols and the journal format
+     unchanged (D36).
+16. `[ ]` **Light journal.** Event sourcing works with metadata and state only; content goes to blob storage and
+    tables (D37).
+   - `[x]` **16a. Results by reference.** handler-sidecar `INLINE_MAX=0` - every answer to S3; `PekkoMailbox` turns a
+     result with an inline body into `FAILED`; the bucket of the stand expires objects by a lifecycle rule.
+   - `[ ]` **16b. Waiting requests in tables.** `PartitionEntity` keeps cursors, the attempt in progress and the
+     pause (state O(1), small snapshots); the waiting items (payload, meta) and their requests - in tables of
+     Scylla through a port of core (`TaskStore`), read by a prefetch of the head, deleted by ranges in batches.
+     Two priorities: "add first" (url-manager) - the head lane, read before the tail lane; the crawl-delay holds for
+     both. Collapsing by the hash of the payload stays (D32).
+17. `[ ]` **Later.** Spring Boot starter, more metrics (queue, attempts).

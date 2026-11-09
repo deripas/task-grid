@@ -19,7 +19,8 @@ Common to both:
 - `fetcher-N` + `sidecar-N` - a pod: the sidecar shares the network of its fetcher (`network_mode`) and calls it on
   localhost. `NODE_ADDRESS=url-manager:9090` - the network alias of all three url-managers: each sidecar keeps a
   session with each of them (D29), log `session open ... sessions=3`.
-- Pages above `INLINE_MAX` (512 KiB) of the sidecar go through the bucket `results` of SeaweedFS.
+- Every page goes through the bucket `results` of SeaweedFS (`INLINE_MAX=0` of the sidecars): the journal of the
+  cluster keeps references only (D37). The bucket has a lifecycle rule: objects expire after a day.
 - `site`: WireMock with the aliases `site-a` ... `site-e`. Any path - `page <host><path>` after 100 ms; `/large` -
   600 KB. Its journal (`/__admin/requests`: Host and time) shows the crawl-delay (1 s) of each host.
 
@@ -46,5 +47,5 @@ profile `stand`, not part of `make it`). 41 requests over five hosts; after the 
 - `cluster` - `url-manager-cluster-2` is stopped for good; a client of the gRPC gateway (`taskgrid.gateway.v1`, port
   9090 of the nodes) submits to `url-manager-cluster-1` and takes its results from `url-manager-cluster-3`.
 
-Then every request must get its page (the large one through blob storage) and two requests of a host must be at
+Then every request must get its page (read back from blob storage) and two requests of a host must be at
 least the crawl-delay apart in the journal of the site.

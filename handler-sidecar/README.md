@@ -41,7 +41,7 @@ Handler -> sidecar: the status of the attempt follows the gRPC status, the respo
 | Session | one `Connect` stream with a node: `Hello` (`WORKER_ID`, `KIND`, `CAPACITY`, `instance_id` - random per start of the process), then credit and `Share`. Closed by the node with OK - reconnect at once; broken, or the session lived less than a second - after 0.5-1 s. Attempts in progress belong to the process: a reconnect with the same `instance_id` keeps them; the node gives the attempts of a sidecar that does not come back to others |
 | Keepalive | HTTP/2 pings every `NODE_KEEPALIVE_TIME`, also without calls; no answer within `NODE_KEEPALIVE_TIMEOUT` - the connection is closed, the session breaks and the sidecar reconnects. A connection that is open but carries nothing (a hung network path) is found in ~15 s instead of never. The node pings too and drops the session of a hung sidecar |
 | Credit | slots belong to the sidecar, one pool for all the nodes: unused credit plus attempts in progress <= `CAPACITY`, granted by the demand of the nodes; surplus credit returned by a node frees the slot. An attempt beyond credit is not executed - `RETRY`. Each node is told its share `CAPACITY / sessions` (`Share`) for its load metrics |
-| Large result | a response above `INLINE_MAX` is put into the S3 bucket `BLOB_S3_BUCKET` (zstd) under `<BLOB_PREFIX><task id>/<random>`, within the slot of the attempt; `Complete` carries `BlobRef` (`s3://<bucket>/<key>`, size and sha256 of the response before compression). Storage fails - `RETRY`. Objects are not deleted here: give the bucket a lifecycle rule (TTL) on the prefix |
+| Large result | a response above `INLINE_MAX` (with `0` - every response) is put into the S3 bucket `BLOB_S3_BUCKET` (zstd) under `<BLOB_PREFIX><task id>/<random>`, within the slot of the attempt; `Complete` carries `BlobRef` (`s3://<bucket>/<key>`, size and sha256 of the response before compression). Storage fails - `RETRY`. Objects are not deleted here: give the bucket a lifecycle rule (TTL) on the prefix |
 | Result | `Complete` with the meta of the attempt (a node finds the partition of the task by it) to the node of the attempt, repeated every `RETRY_INTERVAL` until OK; when that node is gone from the name - to the other nodes in turn. `INVALID_ARGUMENT` from the node - given up |
 | SIGTERM | drain: no more credit, half-close of the streams; attempts in progress are finished and delivered, the nodes close the streams, exit code 0. After `DRAIN_TIMEOUT` the work is abandoned and the exit code is 1: the stop was not clean |
 
@@ -98,7 +98,7 @@ DRAIN_TIMEOUT + margin    <  terminationGracePeriodSeconds (90s)
 | `HANDLER_METHOD` | - (required) | `/crawler.fetcher.v1.Fetcher/Fetch` |
 | `HANDLER_TIMEOUT` | `10m` | limit of one call |
 | `MAX_RESPONSE` | `100MiB` | largest response taken from the handler |
-| `INLINE_MAX` | `512KiB` | larger responses go to blob storage; at most `4MiB` - the inbound limit of the node |
+| `INLINE_MAX` | `512KiB` | larger responses go to blob storage; at most `4MiB` - the inbound limit of the node; `0` - every response does (needs `BLOB_S3_ENDPOINT`): nodes that persist results keep only references |
 | `BLOB_S3_ENDPOINT` | - | `host:port` of the S3 storage; not set - no blob storage |
 | `BLOB_S3_BUCKET` | `results` | created beforehand, with a lifecycle rule on `BLOB_PREFIX` |
 | `BLOB_S3_ACCESS_KEY`, `BLOB_S3_SECRET_KEY` | - | not set - anonymous |

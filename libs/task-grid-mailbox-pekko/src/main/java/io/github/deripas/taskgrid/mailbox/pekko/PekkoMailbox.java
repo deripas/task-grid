@@ -6,11 +6,14 @@ import io.github.deripas.taskgrid.mailbox.Mailbox;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
+import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.TaskResult;
+import io.github.deripas.taskgrid.task.TaskStatus;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.pekko.Done;
 import org.apache.pekko.actor.typed.ActorSystem;
 import org.apache.pekko.actor.typed.Props;
@@ -34,7 +37,11 @@ import java.util.concurrent.Flow;
  * The cluster, the journal and snapshot plugins are configured by the application; settings of this library -
  * {@code task-grid.mailbox.pekko} (reference.conf). Boxes with requests are remembered entities: they start by
  * themselves after a restart of the cluster, and their requests expire.
+ * <p>
+ * The journal keeps light data only: a body of a result is a reference to blob storage ({@link Blob.Ref}), put
+ * there by the worker side (handler-sidecar with {@code INLINE_MAX=0}). A body held inline is not stored.
  */
+@Slf4j
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
 public final class PekkoMailbox implements Mailbox {
     private final ActorSystem<?> system;
@@ -72,8 +79,9 @@ public final class PekkoMailbox implements Mailbox {
 
     @Override
     public CompletionStage<Void> put(RequestId request, TaskResult result) {
+        final TaskResult light = light(request, result);
         return entity(Box.of(request))
-            .<Done>askWithStatus(replyTo -> new BoxEntity.Put(request.id(), result, replyTo), askTimeout)
+            .<Done>askWithStatus(replyTo -> new BoxEntity.Put(request.id(), light, replyTo), askTimeout)
             .thenApply(done -> null);
     }
 
@@ -96,5 +104,20 @@ public final class PekkoMailbox implements Mailbox {
 
     private EntityRef<BoxEntity.Command> entity(Box box) {
         return sharding.entityRefFor(BoxEntity.TYPE_KEY, box.key());
+    }
+
+    /**
+     * A result with its body inline is a failure of the request: a misconfigured worker shows up at once, and the
+     * delivery of the result does not fail (it would hold its partition): the client gets the failure as its result.
+     */
+    private static TaskResult light(RequestId request, TaskResult result) {
+        if (!(result.body() instanceof Blob.Inline inline)) {
+            return result;
+        }
+        log.error("Result with an inline body not stored, the request fails: request={} task={} bytes={}",
+            request, result.taskId(), inline.size());
+        return new TaskResult(result.taskId(), TaskStatus.FAILED, null,
+            "result body of " + inline.size() + " bytes is inline; a persistent mailbox keeps references to blob storage only",
+            result.meta());
     }
 }

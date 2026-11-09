@@ -35,7 +35,7 @@ type Config struct {
 	WorkerID        string // stable name of the instance (pod name)
 	Kind            string // kind of tasks the handler executes
 	Capacity        int    // attempts the handler runs at once
-	InlineMax       int    // bytes; a larger answer goes to blob storage
+	InlineMax       int    // bytes; a larger answer goes to blob storage; 0 - every answer does
 	RetryInterval   time.Duration
 	DrainTimeout    time.Duration
 	ResolveInterval time.Duration // how often the addresses of the nodes are resolved again
@@ -392,9 +392,10 @@ func (s *Sidecar) run(origin *link, a domain.Attempt) {
 	s.complete(origin, domain.Completion{TaskID: a.TaskID, Attempt: a.Number, Meta: a.Meta, Result: res})
 }
 
-// offload puts an answer above InlineMax into blob storage: the result carries the reference instead of the body.
+// offload puts an answer above InlineMax (with InlineMax 0 - every answer) into blob storage: the result carries
+// the reference instead of the body.
 func (s *Sidecar) offload(a domain.Attempt, res domain.Result) domain.Result {
-	if res.Status != domain.Done || len(res.Body) <= s.cfg.InlineMax {
+	if res.Status != domain.Done || (s.cfg.InlineMax > 0 && len(res.Body) <= s.cfg.InlineMax) {
 		return res
 	}
 	if s.blobs == nil {

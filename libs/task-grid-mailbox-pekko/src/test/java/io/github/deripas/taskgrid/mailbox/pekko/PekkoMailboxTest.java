@@ -131,6 +131,20 @@ class PekkoMailboxTest {
         assertNull(subscribe(Long.MAX_VALUE).poll(), "the expired result is gone");
     }
 
+    /**
+     * The journal keeps references only: a result with its body inline reaches the client as a failure.
+     */
+    @Test
+    void resultWithAnInlineBodyIsAFailure() throws InterruptedException {
+        start(new MailboxSettings(10, Duration.ofMinutes(1)));
+        final TaskResult inline = new TaskResult(new TaskId("work"), TaskStatus.DONE, Blob.of(new byte[]{1}), null, Map.of());
+        mailbox.put(BOX.request(new ClientTaskId("a")), inline).toCompletableFuture().join();
+
+        final Reply reply = subscribe(Long.MAX_VALUE).take();
+        assertEquals(TaskStatus.FAILED, reply.result().status());
+        assertNull(reply.result().body());
+    }
+
     private void start(MailboxSettings settings) {
         testKit = ActorTestKit.create("mailbox", config());
         mailbox = PekkoMailbox.start(testKit.system(), settings);
@@ -153,7 +167,8 @@ class PekkoMailboxTest {
     }
 
     private static TaskResult result() {
-        return new TaskResult(new TaskId("work"), TaskStatus.DONE, Blob.of(new byte[]{1}), null, Map.of("kind", "fetch"));
+        return new TaskResult(new TaskId("work"), TaskStatus.DONE, new Blob.Ref("s3://results/work", 1, "h", null), null,
+            Map.of("kind", "fetch"));
     }
 
     private static Config config() {
