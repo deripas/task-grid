@@ -89,8 +89,15 @@ public final class PekkoMailbox implements Mailbox {
      * The subscriber is called on a thread of the actor system: it must not block.
      */
     @Override
-    public void subscribe(Box box, Flow.Subscriber<? super Reply> subscriber) {
-        system.systemActorOf(BoxSubscriber.create(entity(box), box, subscriber, heartbeat),
+    public void subscribe(
+        Box box,
+        int prefetch,
+        Flow.Subscriber<? super Reply> subscriber
+    ) {
+        if (prefetch < 1) {
+            throw new IllegalArgumentException("prefetch must be >= 1: " + prefetch);
+        }
+        system.systemActorOf(BoxSubscriber.create(entity(box), box, prefetch, subscriber, heartbeat),
             "task-grid-box-subscriber-" + UUID.randomUUID(), Props.empty());
     }
 

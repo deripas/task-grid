@@ -2,7 +2,7 @@ package io.github.deripas.taskgrid.mailbox.pekko;
 
 import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.Reply;
-import io.github.deripas.taskgrid.mailbox.SupersededException;
+import io.github.deripas.taskgrid.mailbox.TooManySubscriptionsException;
 import org.apache.pekko.actor.typed.Behavior;
 import org.apache.pekko.actor.typed.javadsl.AbstractBehavior;
 import org.apache.pekko.actor.typed.javadsl.ActorContext;
@@ -16,9 +16,9 @@ import java.util.concurrent.Flow;
 /**
  * A subscription of a box on the node of its subscriber: an actor between the {@link Flow.Subscriber} and the
  * {@link BoxEntity} on any node. It passes the demand of the subscriber to the box and the results of the box to the
- * subscriber, on its own thread, one at a time. The box does not persist its subscriber: a heartbeat finds out that
- * the box lost it (restarted, moved to another node) and subscribes again with the demand not served yet; the box
- * then sends again what is not acknowledged.
+ * subscriber, on its own thread, one at a time. The box does not persist its subscribers: a heartbeat finds out that
+ * the box lost this one (restarted, moved to another node) and subscribes again with the demand not served yet; the
+ * box then sends again what is not acknowledged.
  */
 final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
     /**
@@ -34,9 +34,9 @@ final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
     }
 
     /**
-     * Another subscriber has the box.
+     * The box has as many subscribers as it takes.
      */
-    record Superseded() implements Message {
+    record Refused(int limit) implements Message {
     }
 
     /**
@@ -59,6 +59,7 @@ final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
 
     private final EntityRef<BoxEntity.Command> entity;
     private final Box box;
+    private final int prefetch;
     private final Flow.Subscriber<? super Reply> subscriber;
     /**
      * Requested by the subscriber and not delivered yet.
@@ -69,23 +70,26 @@ final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
         ActorContext<Message> context,
         EntityRef<BoxEntity.Command> entity,
         Box box,
+        int prefetch,
         Flow.Subscriber<? super Reply> subscriber
     ) {
         super(context);
         this.entity = entity;
         this.box = box;
+        this.prefetch = prefetch;
         this.subscriber = subscriber;
     }
 
     static Behavior<Message> create(
         EntityRef<BoxEntity.Command> entity,
         Box box,
+        int prefetch,
         Flow.Subscriber<? super Reply> subscriber,
         Duration heartbeat
     ) {
         return Behaviors.setup(context -> Behaviors.withTimers(timers -> {
             timers.startTimerWithFixedDelay(new Beat(), heartbeat);
-            entity.tell(new BoxEntity.Subscribe(context.getSelf(), 0));
+            entity.tell(new BoxEntity.Subscribe(context.getSelf(), 0, prefetch));
             subscriber.onSubscribe(new Flow.Subscription() {
                 @Override
                 public void request(long n) {
@@ -97,7 +101,7 @@ final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
                     context.getSelf().tell(new Cancel());
                 }
             });
-            return new BoxSubscriber(context, entity, box, subscriber);
+            return new BoxSubscriber(context, entity, box, prefetch, subscriber);
         }));
     }
 
@@ -113,15 +117,15 @@ final class BoxSubscriber extends AbstractBehavior<BoxSubscriber.Message> {
                 return this;
             })
             .onMessage(Unknown.class, unknown -> {
-                entity.tell(new BoxEntity.Subscribe(getContext().getSelf(), outstanding));
+                entity.tell(new BoxEntity.Subscribe(getContext().getSelf(), outstanding, prefetch));
                 return this;
             })
             .onMessage(Beat.class, beat -> {
                 entity.tell(new BoxEntity.Heartbeat(getContext().getSelf()));
                 return this;
             })
-            .onMessage(Superseded.class, superseded -> {
-                subscriber.onError(new SupersededException(box));
+            .onMessage(Refused.class, refused -> {
+                subscriber.onError(new TooManySubscriptionsException(box, refused.limit()));
                 return Behaviors.stopped();
             })
             .onMessage(Cancel.class, cancel -> {

@@ -85,6 +85,9 @@ Agreed decisions - [decisions.md](decisions.md), layout - [structure.md](structu
    - `[x]` **15c. Typed ids.** `TaskId`, `ClientId`, `ConsumerId`, `ClientTaskId`, `PartitionKey`, `Kind`,
      `WorkerId` instead of strings in the domain, the engines and the gateways; protocols and the journal format
      unchanged (D36).
+   - `[x]` **15d. Subscriptions share a box.** Several subscriptions of a box at once (up to 32): a result is held by
+     one of them until acknowledged, `prefetch` of `subscribe` limits what one holds, an ended subscription hands its
+     results to the others - a reconnect with overlap, instances of a consumer sharing the work (D39).
 16. `[x]` **Light journal.** Event sourcing works with metadata and state only; content goes to blob storage and
     tables (D37).
    - `[x]` **16a. Results by reference.** handler-sidecar `INLINE_MAX=0` - every answer to S3; `PekkoMailbox` turns a

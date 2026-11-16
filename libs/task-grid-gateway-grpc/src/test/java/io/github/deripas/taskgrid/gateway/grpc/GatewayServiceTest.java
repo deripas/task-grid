@@ -116,15 +116,27 @@ class GatewayServiceTest {
         assertNull(subscribe("pagenator", "0").poll(), "acknowledged");
     }
 
+    /**
+     * A new connection before the old one is closed: the result the old one did not acknowledge goes to the new one
+     * once the old one ends.
+     */
     @Test
-    void resultNotAcknowledgedComesAgainAndANewerSubscriptionEndsTheOlderOne() throws InterruptedException {
+    void resultNotAcknowledgedGoesToAnotherSubscriptionWhenItsOwnEnds() throws InterruptedException {
         submit("pagenator", "0", "r1", "a");
         final Subscription older = subscribe("pagenator", "0");
         assertEquals("r1", older.take().getId());
 
         final Subscription newer = subscribe("pagenator", "0");
+        assertNull(newer.poll(), "the older one has it");
+        older.cancel();
         assertEquals("r1", newer.take().getId());
-        assertEquals(Status.Code.ABORTED, older.error().getStatus().getCode());
+    }
+
+    @Test
+    void subscriptionWithoutPrefetchIsInvalidArgument() throws InterruptedException {
+        final Subscription subscription = subscribe("pagenator", "0", 0);
+
+        assertEquals(Status.Code.INVALID_ARGUMENT, subscription.error().getStatus().getCode());
     }
 
     /**
@@ -183,8 +195,18 @@ class GatewayServiceTest {
     }
 
     private Subscription subscribe(String client, String consumer) {
+        return subscribe(client, consumer, 10);
+    }
+
+    private Subscription subscribe(
+        String client,
+        String consumer,
+        int prefetch
+    ) {
         final Subscription subscription = new Subscription();
-        final SubscribeRequest request = SubscribeRequest.newBuilder().setClient(client).setConsumer(consumer).build();
+        final SubscribeRequest request = SubscribeRequest.newBuilder()
+            .setClient(client).setConsumer(consumer).setPrefetch(prefetch)
+            .build();
         subscription.context.run(() -> async.subscribe(request, subscription));
         return subscription;
     }

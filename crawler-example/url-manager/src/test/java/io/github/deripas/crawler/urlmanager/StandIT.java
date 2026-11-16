@@ -125,21 +125,23 @@ class StandIT {
      */
     private static void assertGatewayResults(ManagedChannel channel, Map<String, String> expected) throws Exception {
         final BlockingQueue<Result> results = new LinkedBlockingQueue<>();
-        TaskGatewayGrpc.newStub(channel).subscribe(SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").build(),
-            new StreamObserver<>() {
-                @Override
-                public void onNext(Result result) {
-                    results.add(result);
-                }
+        final SubscribeRequest request = SubscribeRequest.newBuilder()
+            .setClient("pagenator").setConsumer("0").setPrefetch(GATEWAY_PAGES)
+            .build();
+        TaskGatewayGrpc.newStub(channel).subscribe(request, new StreamObserver<>() {
+            @Override
+            public void onNext(Result result) {
+                results.add(result);
+            }
 
-                @Override
-                public void onError(Throwable error) {
-                }
+            @Override
+            public void onError(Throwable error) {
+            }
 
-                @Override
-                public void onCompleted() {
-                }
-            });
+            @Override
+            public void onCompleted() {
+            }
+        });
         final Map<String, String> pages = new ConcurrentHashMap<>();
         final long deadline = System.nanoTime() + WAIT.toNanos();
         while (pages.size() < expected.size()) {

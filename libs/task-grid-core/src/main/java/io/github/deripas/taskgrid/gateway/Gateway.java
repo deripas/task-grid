@@ -105,10 +105,15 @@ public final class Gateway {
     }
 
     /**
-     * Results of the box not acknowledged yet, then the new ones; see {@link Mailbox#subscribe}.
+     * Results of the box not acknowledged yet, then the new ones, shared with its other subscriptions; see
+     * {@link Mailbox#subscribe}.
      */
-    public void subscribe(Box box, Flow.Subscriber<? super Reply> subscriber) {
-        mailbox.subscribe(box, subscriber);
+    public void subscribe(
+        Box box,
+        int prefetch,
+        Flow.Subscriber<? super Reply> subscriber
+    ) {
+        mailbox.subscribe(box, prefetch, subscriber);
     }
 
     public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
@@ -118,7 +123,7 @@ public final class Gateway {
     private void subscribe(ClientId client) {
         if (subscribed.add(client)) {
             final Box box = new Box(client, node);
-            mailbox.subscribe(box, new Waiting(box));
+            mailbox.subscribe(box, Integer.MAX_VALUE, new Waiting(box));
         }
     }
 
@@ -145,8 +150,8 @@ public final class Gateway {
     }
 
     /**
-     * Replies of a box of this node: each goes to its waiting request and is acknowledged at once; a reply nobody
-     * waits for any more (timed out) is dropped. The subscription ended - the next call of the client subscribes again.
+     * Replies of a box of this node: each goes to its waiting request and is acknowledged at once, so the prefetch of
+     * the subscription is unlimited; a reply nobody waits for any more (timed out) is dropped. The subscription ended - the next call of the client subscribes again.
      */
     private final class Waiting implements Flow.Subscriber<Reply> {
         private final Box box;

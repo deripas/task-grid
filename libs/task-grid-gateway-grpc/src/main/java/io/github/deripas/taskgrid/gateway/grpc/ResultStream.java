@@ -5,7 +5,7 @@ import io.github.deripas.taskgrid.gateway.TaskCodec;
 import io.github.deripas.taskgrid.gateway.grpc.v1.Result;
 import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.Reply;
-import io.github.deripas.taskgrid.mailbox.SupersededException;
+import io.github.deripas.taskgrid.mailbox.TooManySubscriptionsException;
 import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import lombok.extern.slf4j.Slf4j;
@@ -68,8 +68,8 @@ final class ResultStream implements Flow.Subscriber<Reply> {
 
     @Override
     public void onError(Throwable error) {
-        final Status status = error instanceof SupersededException
-            ? Status.ABORTED.withDescription(error.getMessage())
+        final Status status = error instanceof TooManySubscriptionsException
+            ? Status.RESOURCE_EXHAUSTED.withDescription(error.getMessage())
             : Status.UNAVAILABLE.withDescription("subscription of " + box + " ended: " + error);
         end(status);
     }

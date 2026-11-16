@@ -83,7 +83,12 @@ public final class GatewayService extends TaskGatewayGrpc.TaskGatewayImplBase {
             response.onError(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
             return;
         }
-        gateway.subscribe(box, new ResultStream(box, (ServerCallStreamObserver<Result>) response, codec, executor));
+        if (request.getPrefetch() < 1) {
+            response.onError(Status.INVALID_ARGUMENT.withDescription("prefetch must be >= 1: " + request.getPrefetch())
+                .asRuntimeException());
+            return;
+        }
+        gateway.subscribe(box, request.getPrefetch(), new ResultStream(box, (ServerCallStreamObserver<Result>) response, codec, executor));
     }
 
     /**

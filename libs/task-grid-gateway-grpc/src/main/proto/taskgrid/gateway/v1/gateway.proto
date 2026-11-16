@@ -10,10 +10,14 @@
 //   clients) while its task is queued is done once, each request gets the result.
 //   RESOURCE_EXHAUSTED - the box has as many requests not acknowledged as its limit allows: take results first.
 //   INVALID_ARGUMENT - the payload is refused by the application, or the id is in the queue with another payload.
-// - Subscribe: the results of the box not acknowledged yet, then the new ones, as the stream can take them. One
-//   subscription per box: a newer one ends the older one with ABORTED.
-// - Ack: removes the results from the box and frees their places. A result not acknowledged comes again with the
-//   next subscription: delivery is at least once, a consumer handles a repeated result.
+// - Subscribe: the results of the box not acknowledged yet, then the new ones, as the stream can take them, at most
+//   prefetch of them not acknowledged. Several subscriptions of a box (instances of a consumer, a new connection
+//   before the old one is closed) share its results: each result goes to one of them. A subscription ends - the
+//   results it got and did not acknowledge go to the others.
+//   RESOURCE_EXHAUSTED - the box has as many subscriptions as it takes (32 by default).
+//   INVALID_ARGUMENT - no client, consumer or prefetch.
+// - Ack: removes the results from the box and frees their places, whatever subscription got them. A result not
+//   acknowledged comes again: delivery is at least once, a consumer handles a repeated result.
 //
 // Payloads and results are bytes: their types are known to the client and the application of the node.
 syntax = "proto3";
@@ -42,6 +46,8 @@ message SubmitReply {
 message SubscribeRequest {
   string client = 1;
   string consumer = 2;
+  // results sent and not acknowledged, at most: as many as the consumer handles at once; >= 1
+  int32 prefetch = 3;
 }
 
 // The result of a request: its id and the reply of the application.

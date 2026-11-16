@@ -268,7 +268,7 @@ class UrlManagerIT {
             final BlockingQueue<Result> stream = new LinkedBlockingQueue<>();
             final Context.CancellableContext subscription = Context.current().withCancellation();
             subscription.run(() -> TaskGatewayGrpc.newStub(channel).subscribe(
-                SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").build(), collect(stream)));
+                SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").setPrefetch(10).build(), collect(stream)));
             for (int i = 0; i < 2; i++) {
                 final Result result = stream.poll(WAIT.toSeconds(), TimeUnit.SECONDS);
                 assertNotNull(result, "no result within " + WAIT);
@@ -287,7 +287,7 @@ class UrlManagerIT {
 
             final BlockingQueue<Result> again = new LinkedBlockingQueue<>();
             TaskGatewayGrpc.newStub(channel).subscribe(
-                SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").build(), collect(again));
+                SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").setPrefetch(10).build(), collect(again));
             assertNull(again.poll(500, TimeUnit.MILLISECONDS), "acknowledged results do not come again");
         } finally {
             channel.shutdownNow();
@@ -422,7 +422,7 @@ class UrlManagerIT {
                     assertEquals("page a", a.get(WAIT.toSeconds(), TimeUnit.SECONDS).getPage().getBody().toStringUtf8());
                     assertEquals("page b", b.get(WAIT.toSeconds(), TimeUnit.SECONDS).getPage().getBody().toStringUtf8());
                     TaskGatewayGrpc.newStub(channel).subscribe(
-                        SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").build(), collect(results));
+                        SubscribeRequest.newBuilder().setClient("pagenator").setConsumer("0").setPrefetch(10).build(), collect(results));
                     final Result result = results.poll(WAIT.toSeconds(), TimeUnit.SECONDS);
                     assertNotNull(result, "the result of the gateway request waits in its box over the restart");
                     assertEquals("page a", FetchReply.parseFrom(result.getPayload()).getPage().getBody().toStringUtf8());

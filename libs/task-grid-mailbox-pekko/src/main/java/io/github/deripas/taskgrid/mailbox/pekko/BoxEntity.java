@@ -28,19 +28,23 @@ import org.apache.pekko.persistence.typed.javadsl.SignalHandler;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * A box of the mailbox in the cluster: a sharded event-sourced entity per {@link Box}, its requests in the order of
- * their last change. Reservations, results, acknowledgements and expiries are events; the subscription is not
- * persisted - its subscriber ({@link BoxSubscriber}, on any node) subscribes again when the box does not know it.
+ * their last change. Reservations, results, acknowledgements and expiries are events; the subscriptions are not
+ * persisted - a subscriber ({@link BoxSubscriber}, on any node) subscribes again when the box does not know it.
  * <ul>
- *   <li>Subscription: one subscriber, watched; a newer one gets the box and the older one is told it is superseded.
- *   Results not sent to this subscriber go out within its demand; a new subscription sends again what is not
- *   acknowledged.</li>
+ *   <li>Subscriptions: up to {@link MailboxSettings#subscriptions} subscribers, watched; one more is refused. A result
+ *   held by nobody goes to the subscriber with the fewest held that has demand and room within its prefetch; it holds
+ *   the result until it is acknowledged or the subscriber is gone (unsubscribed, its node down, subscribed again),
+ *   then the result goes to another one. After a restart nobody holds anything: what is not acknowledged is sent
+ *   again.</li>
  *   <li>Expiry: a timer at the earliest expiry of a request persists {@link Expired}. A box with requests is
  *   remembered by sharding and stays in memory: its requests expire after a restart too.</li>
  *   <li>Passivation: an empty box without a subscriber stops after {@code idle-timeout}; the event that empties it
@@ -82,11 +86,13 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     }
 
     /**
-     * The subscriber takes the box with the demand it has not been served yet.
+     * The subscriber joins the box with the demand it has not been served yet; a known one - starts over, its held
+     * results are sent again.
      */
     record Subscribe(
         ActorRef<BoxSubscriber.Message> subscriber,
-        long demand
+        long demand,
+        int prefetch
     ) implements Command {
     }
 
@@ -192,12 +198,14 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
     private final ActorRef<ClusterSharding.ShardCommand> shard;
     private final Settings settings;
     private final Box box;
-    private ActorRef<BoxSubscriber.Message> subscriber;
     /**
-     * Ids of the results sent to the subscriber.
+     * Subscribers in the order they came.
      */
-    private final Set<ClientTaskId> sent = new HashSet<>();
-    private long demand;
+    private final Map<ActorRef<BoxSubscriber.Message>, Channel> subscribers = new LinkedHashMap<>();
+    /**
+     * The subscriber of each result sent and not acknowledged.
+     */
+    private final Map<ClientTaskId, ActorRef<BoxSubscriber.Message>> holders = new HashMap<>();
 
     private BoxEntity(
         ActorContext<Command> context,
@@ -242,37 +250,36 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
             .onCommand(Subscribe.class, this::subscribe)
             .onCommand(Demand.class, this::demand)
             .onCommand(Unsubscribe.class, (state, unsubscribe) -> {
-                if (unsubscribe.subscriber().equals(subscriber)) {
-                    forgetSubscriber();
-                    settle(state);
+                if (subscribers.containsKey(unsubscribe.subscriber())) {
+                    context.unwatch(unsubscribe.subscriber());
+                    forget(state, unsubscribe.subscriber());
                 }
                 return Effect().none();
             })
             .onCommand(Heartbeat.class, (state, heartbeat) -> {
-                if (!heartbeat.subscriber().equals(subscriber)) {
-                    notTheSubscriber(heartbeat.subscriber());
+                if (!subscribers.containsKey(heartbeat.subscriber())) {
+                    heartbeat.subscriber().tell(new BoxSubscriber.Unknown());
                 }
                 return Effect().none();
             })
             .onCommand(SubscriberGone.class, (state, gone) -> {
-                if (gone.subscriber().equals(subscriber)) {
-                    subscriber = null;
-                    settle(state);
+                if (subscribers.containsKey(gone.subscriber())) {
+                    forget(state, gone.subscriber());
                 }
                 return Effect().none();
             })
             .onCommand(Expire.class, this::expire)
             .onCommand(Idle.class, (state, idle) -> {
-                if (state.entries.isEmpty() && subscriber == null) {
+                if (state.entries.isEmpty() && subscribers.isEmpty()) {
                     shard.tell(new ClusterSharding.Passivate<>(context.getSelf()));
                 }
                 return Effect().none();
             })
             .onCommand(Stop.class, (state, stop) -> {
                 final boolean stopping = CoordinatedShutdown.get(context.getSystem()).getShutdownReason().isPresent();
-                if (subscriber != null && !stopping) {
-                    // moving to another node: the subscriber subscribes there
-                    subscriber.tell(new BoxSubscriber.Unknown());
+                if (!stopping) {
+                    // moving to another node: the subscribers subscribe there
+                    subscribers.keySet().forEach(subscriber -> subscriber.tell(new BoxSubscriber.Unknown()));
                 }
                 return Effect().stop();
             })
@@ -373,32 +380,37 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
         }
         return Effect().persist(new Acked(ids))
             .thenRun(s -> {
-                ids.forEach(sent::remove);
+                ids.forEach(this::unhold);
+                deliver(s);
                 settle(s);
             })
             .thenReply(ack.replyTo(), s -> StatusReply.ack());
     }
 
     private Effect<Event, State> subscribe(State state, Subscribe subscribe) {
-        if (subscriber != null && !subscriber.equals(subscribe.subscriber())) {
-            subscriber.tell(new BoxSubscriber.Superseded());
-            context.unwatch(subscriber);
+        final ActorRef<BoxSubscriber.Message> subscriber = subscribe.subscriber();
+        final Channel known = subscribers.get(subscriber);
+        if (known != null) {
+            unholdAll(known);
+        } else if (subscribers.size() >= settings.box().subscriptions()) {
+            subscriber.tell(new BoxSubscriber.Refused(settings.box().subscriptions()));
+            return Effect().none();
+        } else {
+            context.watchWith(subscriber, new SubscriberGone(subscriber));
         }
-        subscriber = subscribe.subscriber();
-        context.watchWith(subscriber, new SubscriberGone(subscriber));
-        sent.clear();
-        demand = subscribe.demand();
+        subscribers.put(subscriber, new Channel(subscribe.prefetch(), subscribe.demand()));
         deliver(state);
         settle(state);
         return Effect().none();
     }
 
     private Effect<Event, State> demand(State state, Demand demand) {
-        if (!demand.subscriber().equals(subscriber)) {
-            notTheSubscriber(demand.subscriber());
+        final Channel channel = subscribers.get(demand.subscriber());
+        if (channel == null) {
+            demand.subscriber().tell(new BoxSubscriber.Unknown());
             return Effect().none();
         }
-        this.demand = this.demand + demand.n() < 0 ? Long.MAX_VALUE : this.demand + demand.n();
+        channel.demand = channel.demand + demand.n() < 0 ? Long.MAX_VALUE : channel.demand + demand.n();
         deliver(state);
         return Effect().none();
     }
@@ -410,44 +422,68 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
             return Effect().none();
         }
         return Effect().persist(new Expired(ids)).thenRun(s -> {
-            ids.forEach(sent::remove);
+            ids.forEach(this::unhold);
+            deliver(s);
             settle(s);
         });
     }
 
     /**
-     * Another subscriber has the box - this one is superseded; none - the box lost it (restarted, moved).
+     * The subscriber leaves the box: its held results go to the others.
      */
-    private void notTheSubscriber(ActorRef<BoxSubscriber.Message> other) {
-        if (subscriber == null) {
-            other.tell(new BoxSubscriber.Unknown());
-        } else {
-            other.tell(new BoxSubscriber.Superseded());
+    private void forget(State state, ActorRef<BoxSubscriber.Message> subscriber) {
+        unholdAll(subscribers.remove(subscriber));
+        deliver(state);
+        settle(state);
+    }
+
+    private void unholdAll(Channel channel) {
+        channel.held.forEach(holders::remove);
+        channel.held.clear();
+    }
+
+    private void unhold(ClientTaskId id) {
+        final ActorRef<BoxSubscriber.Message> holder = holders.remove(id);
+        if (holder != null) {
+            subscribers.get(holder).held.remove(id);
         }
     }
 
-    private void forgetSubscriber() {
-        context.unwatch(subscriber);
-        subscriber = null;
-    }
-
     /**
-     * Results not sent to the subscriber yet, in the order of the box, within its demand.
+     * Results held by nobody, in the order of the box, each to the subscriber with the fewest held that has demand
+     * and room within its prefetch.
      */
     private void deliver(State state) {
-        if (subscriber == null) {
+        if (subscribers.isEmpty()) {
             return;
         }
         final long now = now();
         for (Entry entry : state.entries.values()) {
-            if (demand == 0) {
+            if (entry.result() == null || entry.expiresAt() <= now || holders.containsKey(entry.id())) {
+                continue;
+            }
+            final Map.Entry<ActorRef<BoxSubscriber.Message>, Channel> taker = taker();
+            if (taker == null) {
                 return;
             }
-            if (entry.result() != null && entry.expiresAt() > now && sent.add(entry.id())) {
-                subscriber.tell(new BoxSubscriber.Deliver(new Reply(entry.id(), entry.result())));
-                demand--;
+            holders.put(entry.id(), taker.getKey());
+            taker.getValue().held.add(entry.id());
+            taker.getValue().demand--;
+            taker.getKey().tell(new BoxSubscriber.Deliver(new Reply(entry.id(), entry.result())));
+        }
+    }
+
+    private Map.Entry<ActorRef<BoxSubscriber.Message>, Channel> taker() {
+        Map.Entry<ActorRef<BoxSubscriber.Message>, Channel> taker = null;
+        for (Map.Entry<ActorRef<BoxSubscriber.Message>, Channel> next : subscribers.entrySet()) {
+            final Channel channel = next.getValue();
+            if (channel.demand > 0
+                && channel.held.size() < channel.prefetch
+                && (taker == null || channel.held.size() < taker.getValue().held.size())) {
+                taker = next;
             }
         }
+        return taker;
     }
 
     /**
@@ -460,7 +496,7 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
         } else {
             timers.startSingleTimer(EXPIRE, new Expire(), Duration.ofMillis(Math.max(0, next - now())));
         }
-        if (!state.entries.isEmpty() || subscriber != null) {
+        if (!state.entries.isEmpty() || !subscribers.isEmpty()) {
             timers.cancel(IDLE);
         } else if (!timers.isTimerActive(IDLE)) {
             timers.startSingleTimer(IDLE, new Idle(), settings.idleTimeout());
@@ -513,6 +549,20 @@ final class BoxEntity extends EventSourcedBehavior<BoxEntity.Command, BoxEntity.
         private void change(Entry entry) {
             entries.remove(entry.id());
             entries.put(entry.id(), entry);
+        }
+    }
+
+    /**
+     * A subscriber in the box: its prefetch, the demand not served yet and the results it holds.
+     */
+    private static final class Channel {
+        private final int prefetch;
+        private final Set<ClientTaskId> held = new HashSet<>();
+        private long demand;
+
+        private Channel(int prefetch, long demand) {
+            this.prefetch = prefetch;
+            this.demand = demand;
         }
     }
 }

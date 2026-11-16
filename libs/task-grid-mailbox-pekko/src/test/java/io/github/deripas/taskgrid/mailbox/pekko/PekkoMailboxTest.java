@@ -6,7 +6,7 @@ import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
-import io.github.deripas.taskgrid.mailbox.SupersededException;
+import io.github.deripas.taskgrid.mailbox.TooManySubscriptionsException;
 import io.github.deripas.taskgrid.task.Blob;
 import io.github.deripas.taskgrid.task.ClientId;
 import io.github.deripas.taskgrid.task.ClientTaskId;
@@ -89,15 +89,44 @@ class PekkoMailboxTest {
     }
 
     @Test
-    void newerSubscriptionSupersedesTheOlderOne() throws InterruptedException {
+    void subscriptionsShareTheResultsWithinTheirPrefetch() throws InterruptedException {
         start(new MailboxSettings(10, Duration.ofMinutes(1)));
         put("a");
-        final Recorder older = subscribe(Long.MAX_VALUE);
-        assertEquals("a", older.take().id().value());
+        put("b");
+        put("c");
+        final Recorder first = subscribe(1, Long.MAX_VALUE);
+        assertEquals("a", first.take().id().value());
+        final Recorder second = subscribe(1, Long.MAX_VALUE);
+        assertEquals("b", second.take().id().value());
+        assertNull(first.poll(), "within the prefetch");
 
-        final Recorder newer = subscribe(Long.MAX_VALUE);
+        mailbox.ack(BOX, List.of(new ClientTaskId("b"))).toCompletableFuture().join();
+        assertEquals("c", second.take().id().value());
+        assertNull(first.poll());
+    }
+
+    @Test
+    void endedSubscriptionHandsItsResultsToTheOthers() throws InterruptedException {
+        start(new MailboxSettings(10, Duration.ofMinutes(1)));
+        put("a");
+        final Recorder older = subscribe(1, Long.MAX_VALUE);
+        assertEquals("a", older.take().id().value());
+        final Recorder newer = subscribe(1, Long.MAX_VALUE);
+        assertNull(newer.poll(), "held by the older one");
+
+        older.subscription.join().cancel();
         assertEquals("a", newer.take().id().value());
-        assertInstanceOf(SupersededException.class, older.error.orTimeout(WAIT.toSeconds(), TimeUnit.SECONDS).join());
+    }
+
+    @Test
+    void boxRefusesASubscriptionAboveTheLimit() throws InterruptedException {
+        start(new MailboxSettings(10, Duration.ofMinutes(1), 1));
+        put("a");
+        final Recorder first = subscribe(Long.MAX_VALUE);
+        assertEquals("a", first.take().id().value());
+
+        final Recorder second = subscribe(Long.MAX_VALUE);
+        assertInstanceOf(TooManySubscriptionsException.class, second.error.orTimeout(WAIT.toSeconds(), TimeUnit.SECONDS).join());
     }
 
     /**
@@ -161,8 +190,12 @@ class PekkoMailboxTest {
     }
 
     private Recorder subscribe(long request) {
+        return subscribe(Integer.MAX_VALUE, request);
+    }
+
+    private Recorder subscribe(int prefetch, long request) {
         final Recorder recorder = new Recorder(request);
-        mailbox.subscribe(BOX, recorder);
+        mailbox.subscribe(BOX, prefetch, recorder);
         return recorder;
     }
 

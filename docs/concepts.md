@@ -68,7 +68,7 @@ the result may arrive at another node than the one that assigned it.
 |---|---|
 | `task` | Task, TaskId, Request, RequestId, ClientId, ConsumerId, ClientTaskId, Attempt, statuses, results, Blob - pure types |
 | `queue` | `TaskQueue` port (submit, complete; `onReady` - `ReadyCallback` for attempts ready to run; `onResult` - `ResultCallback` for final results on the node where a task finished), `DelayPolicy`, `QueueSettings`, `PartitionKey` |
-| `mailbox` | `Mailbox` port (reserve, release, put, subscribe, ack), `Box`, `Reply`, `MailboxSettings` |
+| `mailbox` | `Mailbox` port (reserve, release, put, subscribe - shared by up to 32 subscriptions of a box, ack), `Box`, `Reply`, `MailboxSettings` |
 | `gateway` | `Gateway` - the entry of clients (reserve, submit, wait on this node), `TaskCodec` of the application, `Call`, `Submission`; transports - `task-grid-gateway-grpc`, `task-grid-gateway-amqp` |
 | `worker` | `Worker` (assign, `onComplete`), `AttemptCallback`, `Assignment`, `Kind` |
 | `dispatch` | `Dispatcher` - connects a queue to a worker |

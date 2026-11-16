@@ -4,7 +4,7 @@ import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
-import io.github.deripas.taskgrid.mailbox.SupersededException;
+import io.github.deripas.taskgrid.mailbox.TooManySubscriptionsException;
 import io.github.deripas.taskgrid.task.ClientId;
 import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.ConsumerId;
@@ -26,13 +26,14 @@ import java.util.concurrent.Flow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class MemoryMailboxTest {
     private static final Box BOX = new Box(new ClientId("pagenator"), new ConsumerId("0"));
     private static final Duration TTL = Duration.ofMinutes(10);
 
     private final MutableClock clock = new MutableClock();
-    private final MemoryMailbox mailbox = new MemoryMailbox(new MailboxSettings(2, TTL), clock);
+    private final MemoryMailbox mailbox = new MemoryMailbox(new MailboxSettings(2, TTL, 2), clock);
 
     @Test
     void reservesUpToTheLimit() {
@@ -115,15 +116,58 @@ class MemoryMailboxTest {
     }
 
     @Test
-    void newerSubscriptionSupersedesTheOlderOne() {
+    void subscriptionsShareTheResults() {
+        final Recorder first = subscribe(Long.MAX_VALUE);
+        final Recorder second = subscribe(Long.MAX_VALUE);
         put("a");
-        final Recorder older = subscribe(Long.MAX_VALUE);
-        final Recorder newer = subscribe(Long.MAX_VALUE);
         put("b");
+        put("c");
 
-        assertInstanceOf(SupersededException.class, older.error);
+        assertEquals(List.of("a", "c"), first.ids());
+        assertEquals(List.of("b"), second.ids());
+    }
+
+    @Test
+    void prefetchLimitsTheResultsNotAcknowledged() {
+        put("a");
+        put("b");
+        final Recorder recorder = subscribe(1, Long.MAX_VALUE);
+        assertEquals(List.of("a"), recorder.ids());
+
+        mailbox.ack(BOX, List.of(new ClientTaskId("a")));
+        assertEquals(List.of("a", "b"), recorder.ids());
+    }
+
+    @Test
+    void endedSubscriptionHandsItsResultsToTheOthers() {
+        put("a");
+        put("b");
+        final Recorder older = subscribe(1, Long.MAX_VALUE);
+        final Recorder newer = subscribe(1, Long.MAX_VALUE);
         assertEquals(List.of("a"), older.ids());
-        assertEquals(List.of("a", "b"), newer.ids());
+        assertEquals(List.of("b"), newer.ids());
+
+        mailbox.ack(BOX, List.of(new ClientTaskId("b")));
+        older.subscription.cancel();
+        assertEquals(List.of("b", "a"), newer.ids());
+    }
+
+    @Test
+    void boxRefusesASubscriptionAboveTheLimit() {
+        subscribe(Long.MAX_VALUE);
+        final Recorder second = subscribe(Long.MAX_VALUE);
+        final Recorder third = subscribe(Long.MAX_VALUE);
+        put("a");
+
+        assertInstanceOf(TooManySubscriptionsException.class, third.error);
+        assertEquals(List.of(), third.ids());
+        second.subscription.cancel();
+        assertNull(subscribe(Long.MAX_VALUE).error, "a place is free again");
+    }
+
+    @Test
+    void prefetchBelowOneIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> mailbox.subscribe(BOX, 0, new Recorder(1)));
     }
 
     @Test
@@ -174,8 +218,12 @@ class MemoryMailboxTest {
     }
 
     private Recorder subscribe(long request) {
+        return subscribe(Integer.MAX_VALUE, request);
+    }
+
+    private Recorder subscribe(int prefetch, long request) {
         final Recorder recorder = new Recorder(request);
-        mailbox.subscribe(BOX, recorder);
+        mailbox.subscribe(BOX, prefetch, recorder);
         return recorder;
     }
 

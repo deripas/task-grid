@@ -418,7 +418,7 @@ partition. The rules of the pause below still hold, except the one about rejecte
 - Delivery at least once: a subscription streams the results not yet acknowledged in the order they were put, then
   the new ones, within the demand of the stream; an ack removes a result and frees its place. Not acknowledged -
   sent again with the next subscription; a result put again after its ack (the result callback is retried) comes
-  again. A newer subscription of a box ends the older one.
+  again. A newer subscription of a box ends the older one. (Subscriptions of a box share it since D39.)
 - One ttl for everything in a box: a reservation whose task never reached the queue (a node failed between reserve
   and submit, the client did not retry), a result nobody takes, an abandoned box.
 
@@ -455,7 +455,7 @@ partition. The rules of the pause below still hold, except the one about rejecte
 - `taskgrid.gateway.v1.TaskGateway` (`libs/task-grid-gateway-grpc`): `Submit` (unary) - `OK` once the request is in
   the queue, `RESOURCE_EXHAUSTED` - the box is full, `INVALID_ARGUMENT` - refused by the application or the id is in
   the queue with another payload, `UNAVAILABLE` - retry with the same id; `Subscribe` - a server stream of the results
-  of a box not acknowledged, then the new ones, a newer subscription ends the older one with `ABORTED`; `Ack` -
+  of a box not acknowledged, then the new ones (several of them share the box, D39); `Ack` -
   a client stream of request ids. No credits: the limit of a box is a fuse, a client that reads fast submits fast;
   flow control of the stream is that of gRPC (the next result is taken from the box when the stream is ready).
 - The gateway knows no application: `TaskCodec` of the application makes the task of a payload (`Task.of` - the same
@@ -485,9 +485,9 @@ partition. The rules of the pause below still hold, except the one about rejecte
   bridge): it passes the demand to the box and the results to the subscriber. The box watches it (a node gone - the
   subscription ends) and sends within its demand what this subscriber has not got. The box moved or restarted: it
   does not know the subscriber - the next heartbeat (`heartbeat`, 5s) or demand gets `Unknown`, the subscriber
-  subscribes again with the demand not served, the box sends again what is not acknowledged (at least once). Another
-  subscriber has the box - the older one gets `Superseded`. On a stop of the box for a rebalance the subscriber is
-  told at once; not during the shutdown of the node (it would start the box again).
+  subscribes again with the demand not served, the box sends again what is not acknowledged (at least once). On a
+  stop of the box for a rebalance the subscribers are told at once; not during the shutdown of the node (it would
+  start the box again). Several subscribers of a box - D39.
 - `task-grid-pekko-core`: the Jackson module for the types of the core (`Blob`), shared by the Pekko libraries
   through reference.conf.
 - url-manager: `PekkoMailbox` in cluster mode, `MemoryMailbox` in memory mode; `after-reply` is no longer refused in
@@ -574,3 +574,26 @@ partition. The rules of the pause below still hold, except the one about rejecte
 - The id of a request is of its client: the same id with another task is another request (no index by request id,
   no error); the same id with the same task changes nothing.
 - The format of the journal changed without a migration (MVP); migrations of the schema - a tool for CQL, later.
+
+## D39. Subscriptions of a box share its results
+
+- A box has up to `MailboxSettings.subscriptions` subscriptions at once (32 by default): instances of a consumer,
+  and a connection of one instance opened before its old one is closed (a reconnect "with overlap"). A newer
+  subscription no longer ends the older one; one more above the limit ends at once (`TooManySubscriptionsException`,
+  gRPC `RESOURCE_EXHAUSTED`).
+- A result of the box is either free or held by one subscription: sent and not acknowledged. A free result goes, in
+  the order of the box, to the subscription with the fewest held that has demand and room within its `prefetch` -
+  no duplicates among live subscriptions; the order holds within a subscription, not across them.
+- `prefetch` is an argument of `subscribe` (gRPC: a field of `SubscribeRequest`, >= 1): the client knows how many
+  results it handles at once. The demand of `Flow` (gRPC flow control) stays: the transport is not flooded either.
+  `Gateway.call` waits on the node through one subscription of its box with an unlimited prefetch: it acknowledges
+  every reply at once.
+- An ack is not bound to a subscription: it removes the result whoever holds it; a late ack of an ended subscription
+  removes a result another one got already, the second ack is ignored.
+- A subscription ends - cancelled (the gRPC stream is cancelled or broken), failed, its node gone (Pekko: watched) -
+  and its held results are free at once and go to the others. A graceful close and a break are not told apart and
+  no close method is needed: either way nothing can be sent to it. A subscription id is the server's: the object of
+  the subscription in memory, the actor of the subscriber in Pekko; a reconnect is a new subscription. A resumable
+  id of the client (to keep held results over a short break) - later, if needed.
+- Nothing of the subscriptions is persisted (D34): after a restart of a box nobody holds anything, the subscribers
+  subscribe again and what is not acknowledged is sent again (at least once).

@@ -18,9 +18,13 @@ import java.util.concurrent.Flow;
  *   <li>The consumer {@link #subscribe subscribes} to its box and {@link #ack acknowledges} what it has processed:
  *   the result leaves the box and frees its place.</li>
  * </ul>
- * Delivery is at least once: a result not acknowledged comes again with the next subscription, a result put again
- * after its acknowledgement (the queue repeats a delivery that did not complete) comes again too. Requests unchanged
- * for {@link MailboxSettings#ttl} are dropped.
+ * A box has up to {@link MailboxSettings#subscriptions} subscriptions at once (instances of the consumer, connections
+ * overlapping while it reconnects); they share its results: a result is held by one subscription until it is
+ * acknowledged or that subscription ends, then another one gets it.
+ * <p>
+ * Delivery is at least once: a result held by a subscription that ended comes again with another one, a result put
+ * again after its acknowledgement (the queue repeats a delivery that did not complete) comes again too. Requests
+ * unchanged for {@link MailboxSettings#ttl} are dropped.
  */
 public interface Mailbox {
     /**
@@ -40,13 +44,25 @@ public interface Mailbox {
     CompletionStage<Void> put(RequestId request, TaskResult result);
 
     /**
-     * Replies of the box not yet acknowledged, in the order they were put, then the new ones, as the subscriber
-     * requests them. One subscription per box: a newer one ends the older one with {@link SupersededException}.
+     * Replies of the box not yet acknowledged and not held by another subscription, in the order they were put, then
+     * the new ones, as the subscriber requests them. The replies a subscription holds - sent and not acknowledged - are
+     * at most {@code prefetch}; the next ones wait for its acknowledgements. A reply goes to the subscription with
+     * the fewest held. The subscription ends (cancelled, failed, its node gone) - its held replies go to the others.
+     * A box with {@link MailboxSettings#subscriptions} subscriptions ends a new one with
+     * {@link TooManySubscriptionsException}.
+     *
+     * @param prefetch replies sent to the subscriber and not acknowledged, at most; as much as the consumer can take
+     * @throws IllegalArgumentException if {@code prefetch} is below 1
      */
-    void subscribe(Box box, Flow.Subscriber<? super Reply> subscriber);
+    void subscribe(
+        Box box,
+        int prefetch,
+        Flow.Subscriber<? super Reply> subscriber
+    );
 
     /**
-     * Removes the replies to the requests from the box; unknown ids (acknowledged before, expired) are ignored.
+     * Removes the replies to the requests from the box, whatever subscription holds them; unknown ids (acknowledged
+     * before, expired) are ignored.
      */
     CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids);
 }
