@@ -1,0 +1,17 @@
+// What a component is made of.
+
+specification {
+
+  // A library of task-grid (libs/): reusable, no Spring.
+  tag library {
+    color #6366F1
+  }
+
+  // Code of the application itself.
+  tag application {
+    color #0EA5E9
+  }
+
+  // On only in the cluster mode of url-manager (queue: cluster).
+  tag cluster-mode
+}

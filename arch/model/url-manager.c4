@@ -1,0 +1,93 @@
+model {
+  extend crawler {
+
+    url-manager = container 'url-manager' {
+      description 'A node of task-grid: takes the requests of the clients, keeps a queue per host, hands the attempts to the sidecars, delivers the results. In memory (one process, its own queues) or in a Pekko cluster of nodes (a host is one partition in the whole cluster; tasks and results survive a stop).'
+      technology 'Java, Spring Boot, Pekko'
+
+      fetch-api = component 'Fetch API' {
+        #application
+        description 'POST /fetch: a client waits for its page synchronously; the task goes to the first lane of its host.'
+        technology 'Spring MVC'
+      }
+
+      fetch-service = component 'Fetch service' {
+        #application
+        description 'The use case: the task of a URL (its host is the partition key), a call through the gateway of the node, the page from the result.'
+        technology 'Java'
+      }
+
+      client-protocol = component 'Client protocol' {
+        #application
+        description 'url_manager.proto as the payloads and replies of the gateways (TaskCodec): a FetchRequest is the task of its URL, a result is a FetchReply.'
+        technology 'protobuf'
+      }
+
+      page-codec = component 'Page codec' {
+        #application
+        description 'fetcher.proto as the payload of a task and the body of a result: implements the port PageCodec of the fetch service.'
+        technology 'protobuf'
+      }
+
+      blob-reader = component 'Blob reader' {
+        #application
+        description 'Reads a page by its reference, checks its size and hash, unpacks zstd.'
+        technology 'AWS SDK, zstd'
+      }
+
+      pool-metrics = component 'Pool metrics' {
+        #application
+        description 'The load of the remote worker by kind - capacity, in progress, waiting - as metrics for autoscaling.'
+        technology 'Micrometer'
+      }
+
+      core = component 'task-grid-core' {
+        #library
+        description 'Domain and ports: task, request, TaskQueue, Mailbox, Worker, TaskStore; Partition - the state machine of a queue partition (lanes, attempt, pause); Gateway - reserve, submit, wait; MailboxSink; the in-memory queue, store and mailbox.'
+        technology 'Java, JDK only'
+      }
+
+      worker-remote = component 'task-grid-worker-remote' {
+        #library
+        description 'The Worker of handlers behind handler-sidecar: Node service (remote.proto) - a session per sidecar, credit and demand, attempts owned by the sidecar process, results until OK, drain; pool load.'
+        technology 'gRPC'
+      }
+
+      gateway-grpc = component 'task-grid-gateway-grpc' {
+        #library
+        description 'TaskGateway (gateway.proto): Submit, Subscribe - a stream of the results of a box shared by up to 32 subscriptions with a prefetch each, Ack.'
+        technology 'gRPC'
+      }
+
+      gateway-amqp = component 'task-grid-gateway-amqp' {
+        #library
+        description 'Requests from a RabbitMQ queue, replies to reply_to; ack after the reply or after the submit; publisher confirms.'
+        technology 'amqp-client'
+      }
+
+      queue-pekko = component 'task-grid-queue-pekko' {
+        #library #cluster-mode
+        description 'TaskQueue of the cluster: a partition is a sharded event-sourced entity; light events (Queued, Started, Ended), small snapshots; the tasks themselves in TaskStore.'
+        technology 'Pekko Cluster Sharding, Persistence'
+      }
+
+      store-cql = component 'task-grid-store-cql' {
+        #library #cluster-mode
+        description 'TaskStore: the waiting tasks of the partitions in buckets of slots, their requests; a done bucket dropped by one partition delete.'
+        technology 'java-driver-core, CQL'
+      }
+
+      mailbox-pekko = component 'task-grid-mailbox-pekko' {
+        #library #cluster-mode
+        description 'Mailbox of the cluster: a box (client + consumer) is a sharded event-sourced entity; subscribers on any node follow it by heartbeat.'
+        technology 'Pekko Cluster Sharding, Persistence'
+      }
+
+      pekko-core = component 'task-grid-pekko-core' {
+        #library #cluster-mode
+        description 'What the Pekko libraries share: Jackson serialization of the types of the core.'
+        technology 'Jackson CBOR'
+      }
+    }
+  }
+}

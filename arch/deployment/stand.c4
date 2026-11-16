@@ -1,0 +1,53 @@
+// The docker compose stand, profile cluster: three nodes in one Pekko cluster behind one network alias, two pods of
+// a fetcher with its sidecar, ScyllaDB, SeaweedFS, RabbitMQ and a fake site.
+
+deployment {
+
+  environment stand 'Stand: docker compose, profile cluster' {
+
+    service url-manager-1 'url-manager-cluster-1' {
+      description 'Port 8081 - HTTP; the gRPC port behind the alias url-manager'
+      instance = instanceOf crawler.url-manager
+    }
+
+    service url-manager-2 'url-manager-cluster-2' {
+      description 'Port 8082 - HTTP; StandIT stops it in the middle of a crawl'
+      instance = instanceOf crawler.url-manager
+    }
+
+    service url-manager-3 'url-manager-cluster-3' {
+      description 'Port 8083 - HTTP'
+      instance = instanceOf crawler.url-manager
+    }
+
+    pod fetcher-1 'fetcher-1 + sidecar-1' {
+      description 'The sidecar shares the network of its fetcher and calls it on localhost'
+      fetcher = instanceOf crawler.fetcher
+      sidecar = instanceOf crawler.handler-sidecar
+    }
+
+    pod fetcher-2 'fetcher-2 + sidecar-2' {
+      fetcher = instanceOf crawler.fetcher
+      sidecar = instanceOf crawler.handler-sidecar
+    }
+
+    service scylla 'scylla' {
+      description 'One node, developer mode; the schema is applied by scylla-init'
+      instance = instanceOf crawler.scylla
+    }
+
+    service seaweedfs 'seaweedfs' {
+      description 'S3 API; the bucket and its lifecycle rule are made by seaweedfs-init'
+      instance = instanceOf crawler.blob-storage
+    }
+
+    service rabbitmq 'rabbitmq-cluster' {
+      instance = instanceOf crawler.rabbitmq
+    }
+
+    service site 'site' {
+      description 'WireMock: the hosts of the crawl, with the journal of requests that shows the crawl-delay'
+      instance = instanceOf web-sites
+    }
+  }
+}

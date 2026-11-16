@@ -1,0 +1,21 @@
+// The way of an attempt: the node hands it to a sidecar within its credit, the sidecar calls the handler.
+
+model {
+
+  crawler.handler-sidecar -> crawler.url-manager.worker-remote 'sessions and results' {
+    technology 'gRPC, remote.proto'
+    description 'Node.Connect - a session with every node: credit, attempts, demand; Complete - a result, repeated until OK'
+  }
+  crawler.handler-sidecar -> crawler.fetcher 'Fetch' {
+    technology 'gRPC, localhost'
+    description 'Calls the handler with the payload of the attempt; the status code decides DONE, FAILED or RETRY'
+  }
+  crawler.handler-sidecar -> crawler.blob-storage 'puts pages' {
+    technology 'S3'
+    description 'Every answer above INLINE_MAX (0 on the stand - every one), zstd, with size and sha256'
+  }
+  crawler.fetcher -> web-sites 'GET' {
+    technology 'HTTP'
+    description 'The page of the URL'
+  }
+}

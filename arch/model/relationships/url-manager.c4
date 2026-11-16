@@ -1,0 +1,53 @@
+// Inside a node: the application calls the API of task-grid; the core calls its ports, implemented by the libraries.
+
+model {
+  extend crawler.url-manager {
+
+    fetch-api -> fetch-service 'fetch'
+    fetch-service -> core 'calls, waits on the node' {
+      technology 'Gateway'
+      description 'Reserves a place in the box of the node, submits the task of the URL, waits for its result'
+    }
+    fetch-service -> blob-reader 'reads the page' {
+      technology 'BlobReader'
+      description 'A result with a reference to blob storage'
+    }
+    fetch-service -> page-codec 'task and page' {
+      technology 'PageCodec'
+    }
+
+    gateway-grpc -> core 'reserve, submit, subscribe, ack' {
+      technology 'Gateway'
+    }
+    gateway-grpc -> client-protocol 'payloads and replies' {
+      technology 'TaskCodec'
+    }
+    gateway-amqp -> core 'call, submit' {
+      technology 'Gateway'
+    }
+    gateway-amqp -> client-protocol 'payloads and replies' {
+      technology 'TaskCodec'
+    }
+    client-protocol -> fetch-service 'the task of a URL, the page of a result'
+
+    core -[port]-> queue-pekko 'submit, complete, results' {
+      technology 'TaskQueue'
+    }
+    core -[port]-> mailbox-pekko 'reserve, put, subscribe, ack' {
+      technology 'Mailbox'
+    }
+    core -[port]-> worker-remote 'attempts ready to run' {
+      technology 'Worker'
+    }
+    worker-remote -> core 'results of attempts' {
+      technology 'TaskQueue.complete'
+    }
+    queue-pekko -[port]-> store-cql 'waiting tasks and their requests' {
+      technology 'TaskStore'
+    }
+    queue-pekko -> pekko-core 'serialization'
+    mailbox-pekko -> pekko-core 'serialization'
+
+    pool-metrics -> worker-remote 'load by kind'
+  }
+}

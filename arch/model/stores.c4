@@ -1,0 +1,20 @@
+model {
+  extend crawler {
+
+    scylla = database 'ScyllaDB' {
+      #cluster-mode
+      description 'The journal and snapshots of the queue partitions and mailboxes (Pekko persistence); the waiting tasks of the partitions and their requests (tables queue_tasks, queue_requests).'
+      technology 'ScyllaDB / Cassandra, CQL'
+    }
+
+    blob-storage = database 'Blob storage' {
+      description 'The pages, written by the sidecars (zstd) and read back by the nodes: the journal and the mailboxes keep references only. Objects expire by a lifecycle rule of the bucket.'
+      technology 'S3 (SeaweedFS on the stand)'
+    }
+
+    rabbitmq = queue 'RabbitMQ' {
+      description 'The queue of fetch requests of the clients and their reply queues (reply_to).'
+      technology 'AMQP 0-9-1'
+    }
+  }
+}

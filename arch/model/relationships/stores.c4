@@ -1,0 +1,17 @@
+// What the node keeps, and where.
+
+model {
+
+  crawler.url-manager.queue-pekko -> crawler.scylla 'events and snapshots of the partitions' {
+    technology 'Pekko Persistence Cassandra'
+  }
+  crawler.url-manager.mailbox-pekko -> crawler.scylla 'events and snapshots of the boxes' {
+    technology 'Pekko Persistence Cassandra'
+  }
+  crawler.url-manager.store-cql -> crawler.scylla 'queue_tasks, queue_requests' {
+    technology 'CQL'
+  }
+  crawler.url-manager.blob-reader -> crawler.blob-storage 'reads pages' {
+    technology 'S3'
+  }
+}

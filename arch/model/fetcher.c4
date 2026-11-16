@@ -1,0 +1,14 @@
+model {
+  extend crawler {
+
+    handler-sidecar = container 'handler-sidecar' {
+      description 'Next to a handler, in its pod: keeps a session with every node, grants the slots of the handler as credit by the demand of the nodes, calls the handler, puts the pages into blob storage, repeats the results until taken, drains on stop. The handler knows none of it.'
+      technology 'Go'
+    }
+
+    fetcher = container 'fetcher' {
+      description 'The handler of the fetch kind: fetches a URL and answers the page (status, headers, body). Unary gRPC, no state; scaled by the load of the pool.'
+      technology 'Java, gRPC, Apache HttpClient'
+    }
+  }
+}

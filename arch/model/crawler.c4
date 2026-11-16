@@ -1,0 +1,6 @@
+model {
+
+  crawler = system 'Crawler' {
+    description 'Fetches pages on demand over a pool of fetchers: one request at a time per host with a pause after it, the same URL asked by several clients fetched once, large pages kept in blob storage. Built on task-grid.'
+  }
+}

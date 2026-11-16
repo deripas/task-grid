@@ -1,0 +1,8 @@
+// The node kinds a deployment is built from.
+
+specification {
+
+  deploymentNode environment
+  deploymentNode pod
+  deploymentNode service
+}

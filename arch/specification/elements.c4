@@ -1,0 +1,67 @@
+// Element kinds, from the outside in: who uses the system, the system, what is deployed, what it is built of.
+
+specification {
+
+  // A person, or a service of another team that uses the system.
+  element actor {
+    notation 'Person / client'
+    style {
+      shape person
+      color slate
+    }
+  }
+
+  // What another team depends on.
+  element system {
+    notation 'Software System'
+    style {
+      shape rectangle
+      color primary
+    }
+  }
+
+  // A process that is deployed: an application, a sidecar.
+  element container {
+    notation 'Container'
+    style {
+      shape rectangle
+      color deployable
+    }
+  }
+
+  // A data store.
+  element database {
+    notation 'Data store'
+    style {
+      shape cylinder
+      color deployable
+    }
+  }
+
+  // A broker: queues of messages.
+  element queue {
+    notation 'Queue'
+    style {
+      shape queue
+      color deployable
+    }
+  }
+
+  // A part of a container: a library of task-grid, or a package of the application. Holds nothing.
+  element component {
+    notation 'Component'
+    style {
+      shape component
+      color sky
+    }
+  }
+
+  // What we neither build nor run.
+  element external {
+    notation 'External'
+    style {
+      shape rectangle
+      color muted
+    }
+  }
+}

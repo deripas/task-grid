@@ -1,0 +1,26 @@
+views {
+
+  dynamic view fetch-over-grpc {
+    title 'Crawler / Fetch over the gRPC gateway'
+    description 'A request of a client in the cluster: a place in its box, the task in the partition of its host, an attempt through a sidecar, the result back to the box and to whichever node the client subscribed on.'
+
+    crawl-client -> crawler.url-manager.gateway-grpc 'Submit(id, FetchRequest)'
+    crawler.url-manager.gateway-grpc -> crawler.url-manager.core 'reserve a place in the box, submit the task'
+    crawler.url-manager.core -> crawler.url-manager.mailbox-pekko 'reserve'
+    crawler.url-manager.core -> crawler.url-manager.queue-pekko 'submit to the partition of the host'
+    crawler.url-manager.queue-pekko -> crawler.url-manager.store-cql 'the task into its slot, the request row'
+    crawler.url-manager.queue-pekko -> crawler.url-manager.core 'attempt ready: the head of the host, after its pause'
+    crawler.url-manager.core -> crawler.url-manager.worker-remote 'run the attempt'
+    crawler.url-manager.worker-remote -> crawler.handler-sidecar 'Attempt, within its credit'
+    crawler.handler-sidecar -> crawler.fetcher 'Fetch'
+    crawler.fetcher -> web-sites 'GET'
+    crawler.handler-sidecar -> crawler.blob-storage 'put the page'
+    crawler.handler-sidecar -> crawler.url-manager.worker-remote 'Complete(reference to the page)'
+    crawler.url-manager.worker-remote -> crawler.url-manager.queue-pekko 'the result; the pause of the host starts'
+    crawler.url-manager.queue-pekko -> crawler.url-manager.mailbox-pekko 'put the result into the box of each request'
+    crawl-client -> crawler.url-manager.gateway-grpc 'Subscribe(prefetch), on any node'
+    crawler.url-manager.gateway-grpc -> crawler.url-manager.blob-reader 'read the page of the reply'
+    crawler.url-manager.gateway-grpc -> crawl-client 'Result(id, FetchReply)'
+    crawl-client -> crawler.url-manager.gateway-grpc 'Ack(id): the place in the box is free'
+  }
+}

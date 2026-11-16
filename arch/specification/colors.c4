@@ -1,0 +1,6 @@
+// The palette: what gets deployed reads as one band.
+
+specification {
+
+  color deployable #CAD5E2
+}

@@ -27,6 +27,7 @@ crawler-example/           crawler built on task-grid; imports the Spring Boot B
                            task-grid node - in memory, or in a Pekko cluster with the journal in ScyllaDB -, crawl-delay,
                            remote worker of the fetch kind, large pages read from S3, pool metrics on /actuator/prometheus
   stand/                   docker-compose stand: profiles memory and cluster, RabbitMQ, SeaweedFS, ScyllaDB, a fake site
+arch/                      LikeC4 model of the crawler: system, containers, components (libraries), stand
 docs/                      project documents
 .local/                    working notes and scratch files, not in git
 ```

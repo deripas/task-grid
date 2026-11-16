@@ -1,0 +1,10 @@
+views {
+
+  view crawler-containers of crawler {
+    title 'Crawler / Containers'
+    description 'The nodes, the pool of fetchers with their sidecars, the stores and the broker.'
+
+    include *
+    autoLayout LeftRight
+  }
+}

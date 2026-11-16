@@ -1,0 +1,10 @@
+views {
+
+  view index {
+    title 'Crawler'
+    description 'The system in its context: who asks for pages, what it crawls, who watches it.'
+
+    include *
+    autoLayout LeftRight
+  }
+}

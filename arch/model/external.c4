@@ -1,0 +1,10 @@
+model {
+
+  web-sites = external 'Web sites' {
+    description 'The hosts being crawled: each wants a pause between requests (crawl-delay), some answer slowly or not at all.'
+  }
+
+  prometheus = external 'Prometheus' {
+    description 'Scrapes the metrics of the nodes: the load of the pool of fetchers drives its autoscaling.'
+  }
+}

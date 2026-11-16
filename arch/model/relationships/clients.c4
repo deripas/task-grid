@@ -1,0 +1,27 @@
+// How a client asks for a page and gets it: three transports, one gateway of the core behind them.
+
+model {
+
+  crawl-client -> crawler.url-manager.gateway-grpc 'submits, subscribes, acks' {
+    technology 'gRPC'
+    description 'Submits requests by id; takes the results of its box from any node and acknowledges them'
+  }
+  crawl-client -[async]-> crawler.rabbitmq 'fetch requests' {
+    technology 'AMQP'
+    description 'Publishes a FetchRequest with reply_to; gets the FetchReply in its reply queue'
+  }
+  crawl-client -> crawler.url-manager.fetch-api 'POST /fetch' {
+    technology 'HTTP'
+    description 'Waits for the page synchronously'
+  }
+  crawler.url-manager.gateway-amqp -[async]-> crawler.rabbitmq 'requests and replies' {
+    technology 'AMQP'
+    description 'Consumes the requests, publishes the replies to reply_to with publisher confirms'
+  }
+
+  operator -> prometheus 'watches the pool'
+  prometheus -> crawler.url-manager.pool-metrics 'scrapes' {
+    technology 'HTTP'
+    description 'GET /actuator/prometheus'
+  }
+}

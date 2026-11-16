@@ -1,0 +1,10 @@
+model {
+
+  crawl-client = actor 'Crawl client' {
+    description 'A service that needs pages: a crawler of a product, an indexer. Asks for a URL and gets its page; does not care which node fetched it, or when the host allows it.'
+  }
+
+  operator = actor 'Operator' {
+    description 'Watches the pool of fetchers and scales it by the load of the queue.'
+  }
+}

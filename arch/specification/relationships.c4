@@ -1,0 +1,15 @@
+// The visual axis of an edge: one kind; the rest are tags.
+
+specification {
+
+  // Messages through a broker, or a stream of events.
+  relationship async {
+    line dotted
+  }
+
+  // A call of a port of task-grid-core, implemented by another library in the same process.
+  relationship port {
+    line dashed
+    color indigo
+  }
+}

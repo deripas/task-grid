@@ -1,0 +1,13 @@
+{
+  "$schema": "https://likec4.dev/schemas/config.json",
+  "name": "crawler-arch",
+  "title": "Crawler / architecture",
+  "styles": {
+    "defaults": {
+      "relationship": {
+        "line": "solid",
+        "color": "gray"
+      }
+    }
+  }
+}
