@@ -597,3 +597,8 @@ partition. The rules of the pause below still hold, except the one about rejecte
   id of the client (to keep held results over a short break) - later, if needed.
 - Nothing of the subscriptions is persisted (D34): after a restart of a box nobody holds anything, the subscribers
   subscribe again and what is not acknowledged is sent again (at least once).
+- url-manager closes a gRPC connection after `grpc-connection-age.max` (30m, gRPC adds +-10%) and cancels its calls
+  after `grace` (30s): a load balancer per connection (a Service of Kubernetes) would keep long subscriptions on the
+  nodes they came to, a reconnect spreads them over the nodes that came since; the results they held go to the other
+  subscriptions. Sidecars share the port: one reconnects as after a break and keeps its attempts (the same instance
+  id). Keepalive (`grpc-keepalive`, D29) covers the clients of the gateway too.

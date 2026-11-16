@@ -8,23 +8,24 @@ import java.util.List;
 /**
  * Settings {@code url-manager.*}; defaults - {@code application.yaml}.
  *
- * @param queue           where the tasks live: in this process, or in the cluster of url-managers
- * @param nodeId          this node among the url-managers: the consumer of its boxes in the mailbox (results of
- *                        the clients waiting here)
- * @param cluster         the Pekko cluster and its journal, for {@code queue: cluster}
- * @param grpcPort        port of the node for sidecars; 0 - any free one
- * @param grpcKeepalive   HTTP/2 pings of the connections of sidecars
- * @param defaultTimeout  wait for a page when the client gives none
- * @param maxTimeout      upper bound of the timeout of a client
- * @param maxAttempts     attempts per fetch, including the first one
- * @param attemptTimeout  an attempt without a result this long is retried: the limit for a hung or lost attempt,
- *                        above {@code max-timeout} of a fetch
- * @param crawlDelay      pause of a host after a result before its next fetch
- * @param boxLimit        requests of a client in work at once, per box (client and node): submitted, result not
- *                        taken yet; more - refused as busy
- * @param resultTtl       how long a result nobody takes is kept in the mailbox
- * @param shutdownTimeout wait for the gRPC server to terminate
- * @param rabbit          requests over RabbitMQ
+ * @param queue             where the tasks live: in this process, or in the cluster of url-managers
+ * @param nodeId            this node among the url-managers: the consumer of its boxes in the mailbox (results of
+ *                          the clients waiting here)
+ * @param cluster           the Pekko cluster and its journal, for {@code queue: cluster}
+ * @param grpcPort          port of the node for sidecars and clients of the gateway; 0 - any free one
+ * @param grpcKeepalive     HTTP/2 pings of the gRPC connections
+ * @param grpcConnectionAge age of the gRPC connections
+ * @param defaultTimeout    wait for a page when the client gives none
+ * @param maxTimeout        upper bound of the timeout of a client
+ * @param maxAttempts       attempts per fetch, including the first one
+ * @param attemptTimeout    an attempt without a result this long is retried: the limit for a hung or lost attempt,
+ *                          above {@code max-timeout} of a fetch
+ * @param crawlDelay        pause of a host after a result before its next fetch
+ * @param boxLimit          requests of a client in work at once, per box (client and node): submitted, result not
+ *                          taken yet; more - refused as busy
+ * @param resultTtl         how long a result nobody takes is kept in the mailbox
+ * @param shutdownTimeout   wait for the gRPC server to terminate
+ * @param rabbit            requests over RabbitMQ
  */
 @ConfigurationProperties("url-manager")
 public record UrlManagerProperties(
@@ -33,6 +34,7 @@ public record UrlManagerProperties(
     Cluster cluster,
     int grpcPort,
     GrpcKeepalive grpcKeepalive,
+    GrpcConnectionAge grpcConnectionAge,
     Duration defaultTimeout,
     Duration maxTimeout,
     int maxAttempts,
@@ -79,16 +81,29 @@ public record UrlManagerProperties(
     }
 
     /**
-     * HTTP/2 pings of the connections of sidecars: a hung connection (open, nothing passes) is closed.
+     * HTTP/2 pings of the gRPC connections: a hung connection (open, nothing passes) is closed.
      *
      * @param time       ping a connection quiet this long; gRPC raises it to 10s at least
-     * @param timeout    no answer to a ping this long - the connection is closed, its session ends
-     * @param permitTime sidecars may ping this often; at most their {@code NODE_KEEPALIVE_TIME}
+     * @param timeout    no answer to a ping this long - the connection is closed, its calls end
+     * @param permitTime sidecars and clients may ping this often; at most {@code NODE_KEEPALIVE_TIME} of the sidecars
      */
     public record GrpcKeepalive(
         Duration time,
         Duration timeout,
         Duration permitTime
+    ) {
+    }
+
+    /**
+     * Age of the gRPC connections: an old one is closed and its client reconnects, so long subscriptions of the
+     * gateway spread over the nodes when the load balancer is per connection.
+     *
+     * @param max   a connection this old is closed (GOAWAY); at least 1s
+     * @param grace its calls may go on this long after it, then they are cancelled
+     */
+    public record GrpcConnectionAge(
+        Duration max,
+        Duration grace
     ) {
     }
 

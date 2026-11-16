@@ -25,7 +25,13 @@ import java.util.concurrent.TimeUnit;
  * Keepalive: sessions live long and may be quiet. The server pings each connection and closes one that does not
  * answer, so a hung sidecar (the connection is there, nothing passes) loses its session and its attempts go to other
  * sidecars after the rejoin timeout;
- * it accepts the pings of sidecars, which detect a hung node the same way.
+ * it accepts the pings of sidecars and clients, which detect a hung node the same way.
+ * <p>
+ * Connection age: a connection is closed after its {@code max} age (gRPC adds a jitter of +-10%) - a GOAWAY, then
+ * its calls have {@code grace} to finish and are cancelled. A client reconnects through the load balancer, which is
+ * per connection (a Service of Kubernetes): long subscriptions of the gateway spread over the nodes that came since,
+ * their results not acknowledged go to the other subscriptions of the box. A sidecar reconnects as after a break and
+ * keeps its attempts (the same instance id).
  */
 @Slf4j
 public final class NodeServer implements SmartLifecycle {
@@ -45,6 +51,18 @@ public final class NodeServer implements SmartLifecycle {
     }
 
     /**
+     * Age of the connections.
+     *
+     * @param max   a connection this old is closed; at least 1s
+     * @param grace its calls (a subscription, a session of a sidecar) may go on this long, then they are cancelled
+     */
+    public record ConnectionAge(
+        Duration max,
+        Duration grace
+    ) {
+    }
+
+    /**
      * Below the phases of the web server (graceful shutdown, start / stop).
      */
     public static final int PHASE = SmartLifecycle.DEFAULT_PHASE - 4096;
@@ -52,6 +70,7 @@ public final class NodeServer implements SmartLifecycle {
     private final int port;
     private final List<BindableService> services;
     private final Keepalive keepalive;
+    private final ConnectionAge connectionAge;
     private final Duration shutdownTimeout;
     private volatile Server server;
 
@@ -63,11 +82,13 @@ public final class NodeServer implements SmartLifecycle {
         int port,
         List<BindableService> services,
         Keepalive keepalive,
+        ConnectionAge connectionAge,
         Duration shutdownTimeout
     ) {
         this.port = port;
         this.services = List.copyOf(services);
         this.keepalive = keepalive;
+        this.connectionAge = connectionAge;
         this.shutdownTimeout = shutdownTimeout;
     }
 
@@ -81,6 +102,8 @@ public final class NodeServer implements SmartLifecycle {
                 .keepAliveTimeout(keepalive.timeout().toNanos(), TimeUnit.NANOSECONDS)
                 .permitKeepAliveTime(keepalive.permitTime().toNanos(), TimeUnit.NANOSECONDS)
                 .permitKeepAliveWithoutCalls(true)
+                .maxConnectionAge(connectionAge.max().toNanos(), TimeUnit.NANOSECONDS)
+                .maxConnectionAgeGrace(connectionAge.grace().toNanos(), TimeUnit.NANOSECONDS)
                 .build()
                 .start();
         } catch (IOException e) {

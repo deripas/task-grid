@@ -19,6 +19,9 @@
 // - Ack: removes the results from the box and frees their places, whatever subscription got them. A result not
 //   acknowledged comes again: delivery is at least once, a consumer handles a repeated result.
 //
+// A node may close a connection (GOAWAY: it got old, the node stops) and cancel its calls after a grace: a client
+// subscribes again, on whatever node it reaches. Keepalive pings of a client - not more often than every 5s.
+//
 // Payloads and results are bytes: their types are known to the client and the application of the node.
 syntax = "proto3";
 

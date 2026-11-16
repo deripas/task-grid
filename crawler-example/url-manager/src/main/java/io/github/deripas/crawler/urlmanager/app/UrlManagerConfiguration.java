@@ -105,8 +105,11 @@ public class UrlManagerConfiguration {
     @Bean
     NodeServer nodeServer(UrlManagerProperties properties, List<BindableService> services) {
         final UrlManagerProperties.GrpcKeepalive keepalive = properties.grpcKeepalive();
+        final UrlManagerProperties.GrpcConnectionAge age = properties.grpcConnectionAge();
         return new NodeServer(properties.grpcPort(), services,
-            new NodeServer.Keepalive(keepalive.time(), keepalive.timeout(), keepalive.permitTime()), properties.shutdownTimeout());
+            new NodeServer.Keepalive(keepalive.time(), keepalive.timeout(), keepalive.permitTime()),
+            new NodeServer.ConnectionAge(age.max(), age.grace()),
+            properties.shutdownTimeout());
     }
 
     @Bean

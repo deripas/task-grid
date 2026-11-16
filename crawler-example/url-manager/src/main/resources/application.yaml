@@ -38,6 +38,11 @@ url-manager:
     time: 10s
     timeout: 5s
     permit-time: 5s
+  # an old connection is closed (GOAWAY), its calls end after the grace: clients reconnect through the load
+  # balancer, subscriptions of the gateway spread over new nodes; a sidecar reconnects and keeps its attempts
+  grpc-connection-age:
+    max: 30m
+    grace: 30s
   default-timeout: 60s
   max-timeout: 10m
   max-attempts: 3

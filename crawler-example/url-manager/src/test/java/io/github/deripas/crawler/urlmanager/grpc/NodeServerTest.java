@@ -35,28 +35,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Keepalive of the node: a sidecar whose connection hangs (open, nothing passes) loses its session; a quiet but live
  * one keeps it. The sidecars here do not ping: only the pings of the server are checked. gRPC raises the keepalive
- * time to 10s, so the test takes ~11s.
+ * time to 10s, so the test takes ~11s. Age of the connections: an old one is closed, its calls end after the grace.
  */
 class NodeServerTest {
     private static final Duration WAIT = Duration.ofSeconds(20);
+    private static final NodeServer.Keepalive KEEPALIVE = new NodeServer.Keepalive(Duration.ofSeconds(10), Duration.ofMillis(500),
+        Duration.ofSeconds(5));
 
     private final RemoteWorker worker = new RemoteWorker(RemoteSettings.DEFAULTS, Clock.systemUTC());
-    private final NodeServer server = new NodeServer(0, List.of(new NodeService(worker)),
-        new NodeServer.Keepalive(Duration.ofSeconds(10), Duration.ofMillis(500), Duration.ofSeconds(5)), Duration.ofSeconds(1));
     private final List<AutoCloseable> resources = new ArrayList<>();
+    private NodeServer server;
 
     @AfterEach
     void stop() throws Exception {
         for (AutoCloseable resource : resources.reversed()) {
             resource.close();
         }
-        server.stop();
+        if (server != null) {
+            server.stop();
+        }
         worker.close();
     }
 
     @Test
     void hungSidecarLosesItsSession() throws Exception {
-        server.start();
+        start(new NodeServer.ConnectionAge(Duration.ofHours(1), Duration.ofSeconds(30)));
         final FreezingProxy hung = new FreezingProxy(server.port());
         final FreezingProxy live = new FreezingProxy(server.port());
         connect(hung, "hung");
@@ -69,6 +72,21 @@ class NodeServerTest {
         // the live one answered the same pings
         Thread.sleep(500);
         assertEquals(1, capacity("live"));
+    }
+
+    @Test
+    void oldConnectionEndsItsSessionAfterTheGrace() throws Exception {
+        start(new NodeServer.ConnectionAge(Duration.ofSeconds(1), Duration.ofSeconds(1)));
+        final FreezingProxy proxy = new FreezingProxy(server.port());
+        connect(proxy, "old");
+        await("session open", () -> capacity("old") == 1);
+
+        await("session closed with its connection", () -> capacity("old") == 0);
+    }
+
+    private void start(NodeServer.ConnectionAge age) {
+        server = new NodeServer(0, List.of(new NodeService(worker)), KEEPALIVE, age, Duration.ofSeconds(1));
+        server.start();
     }
 
     private void connect(FreezingProxy proxy, String kind) {
