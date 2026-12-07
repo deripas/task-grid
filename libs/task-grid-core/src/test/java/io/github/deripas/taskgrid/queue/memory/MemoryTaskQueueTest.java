@@ -21,8 +21,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -31,9 +36,14 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -172,6 +182,77 @@ class MemoryTaskQueueTest {
         }
     }
 
+    /**
+     * The same payload under another partition key is another task, in another partition - as in the cluster.
+     */
+    @Test
+    void samePayloadUnderAnotherPartitionKeyIsAnotherTask() {
+        final Blob payload = Blob.of("payload".getBytes(StandardCharsets.UTF_8));
+        submit(new Task(new TaskId("t"), payload, Map.of()));
+        submit(new Task(new TaskId("t"), payload, Map.of(TaskQueue.PARTITION_KEY, "a.com")));
+        submit(new Task(new TaskId("t"), payload, Map.of(TaskQueue.PARTITION_KEY, "b.com")));
+
+        assertEquals(3, assigned.size());
+        assertEquals(List.of(Map.of(), Map.of(TaskQueue.PARTITION_KEY, "a.com"), Map.of(TaskQueue.PARTITION_KEY, "b.com")),
+            assigned.stream().map(a -> withoutAttemptId(a.task().meta())).toList());
+    }
+
+    /**
+     * A receiver that completes each attempt at once (a worker rejecting an unknown kind) with no pause: the next
+     * attempt goes out from the same call - one after another, not one call deeper per waiting task.
+     */
+    @Test
+    void attemptsCompletedAtOnceDoNotRecursePerWaitingTask() {
+        final int tasks = 20_000;
+        try (MemoryTaskQueue rejecting = new MemoryTaskQueue(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE)) {
+            final AtomicBoolean open = new AtomicBoolean();
+            final List<Attempt> held = new ArrayList<>();
+            final AtomicInteger failed = new AtomicInteger();
+            rejecting.onResult((result, requests) -> {
+                failed.incrementAndGet();
+                return CompletableFuture.completedFuture(null);
+            });
+            rejecting.onReady(attempt -> {
+                if (open.get()) {
+                    rejecting.complete(AttemptResult.failed(attempt, "rejected: no handler"));
+                } else {
+                    held.add(attempt);
+                }
+            });
+            for (int i = 0; i < tasks; i++) {
+                rejecting.submit(new Task(new TaskId("t" + i), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")),
+                    request("t" + i));
+            }
+            open.set(true);
+            rejecting.complete(AttemptResult.failed(held.getFirst(), "rejected: no handler"));
+
+            assertEquals(tasks, failed.get());
+        }
+    }
+
+    /**
+     * The timer fires before the pause is over by the clock of the queue (the clock went back, the timer runs on the
+     * time of the JVM): it is set again for the same deadline, the partition does not stall.
+     */
+    @Test
+    void timerFiredBeforeTheDeadlineIsSetAgain() throws InterruptedException {
+        final MovingClock clock = new MovingClock(System.currentTimeMillis());
+        try (MemoryTaskQueue paused = new MemoryTaskQueue(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.fixed(PAUSE), clock)) {
+            final BlockingQueue<Attempt> ready = new LinkedBlockingQueue<>();
+            paused.onReady(ready::add);
+            paused.submit(new Task(new TaskId("a1"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a1"));
+            paused.submit(new Task(new TaskId("a2"), Blob.of(new byte[0]), Map.of(TaskQueue.PARTITION_KEY, "a.com")), request("a2"));
+            paused.complete(AttemptResult.done(ready.take(), Blob.of(new byte[0])));
+            clock.move(-1_000);
+
+            assertNull(ready.poll(2 * PAUSE.toMillis(), TimeUnit.MILLISECONDS), "the timer fired, the pause is not over by the clock");
+            clock.move(1_000 + PAUSE.toMillis());
+            final Attempt next = ready.poll(5, TimeUnit.SECONDS);
+            assertNotNull(next, "the timer is set again");
+            assertEquals("a2", next.task().id().value());
+        }
+    }
+
     private void submit(Task task) {
         submit(task, request(task.id().value()));
     }
@@ -184,7 +265,48 @@ class MemoryTaskQueueTest {
         return Request.of(new RequestId(new ClientId("client"), new ConsumerId("0"), new ClientTaskId(id)));
     }
 
+    private static Map<String, String> withoutAttemptId(Map<String, String> meta) {
+        final Map<String, String> copy = new HashMap<>(meta);
+        copy.remove(TaskQueue.ATTEMPT_ID);
+        return copy;
+    }
+
     private static Task task(String id, String payload) {
         return new Task(new TaskId(id), Blob.of(payload.getBytes(StandardCharsets.UTF_8)), Map.of());
+    }
+
+    /**
+     * A clock that stands still and is moved by the test.
+     */
+    private static final class MovingClock extends Clock {
+        private final AtomicLong millis;
+
+        private MovingClock(long millis) {
+            this.millis = new AtomicLong(millis);
+        }
+
+        void move(long delta) {
+            millis.addAndGet(delta);
+        }
+
+        @Override
+        public long millis() {
+            return millis.get();
+        }
+
+        @Override
+        public Instant instant() {
+            return Instant.ofEpochMilli(millis());
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
     }
 }

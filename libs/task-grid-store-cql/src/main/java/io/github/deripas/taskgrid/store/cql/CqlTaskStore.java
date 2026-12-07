@@ -1,6 +1,10 @@
 package io.github.deripas.taskgrid.store.cql;
 
 import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
+import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
+import com.datastax.oss.driver.api.core.config.DriverConfig;
+import com.datastax.oss.driver.api.core.config.DriverExecutionProfile;
 import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import com.datastax.oss.driver.api.core.cql.BatchStatement;
 import com.datastax.oss.driver.api.core.cql.BatchType;
@@ -28,6 +32,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
@@ -42,8 +47,14 @@ import java.util.function.Function;
  *   <li>{@code queue_requests} - the requests of a task; a database partition per task: a point read when a request
  *   comes (does the task wait already) and when the task finishes (whom to give the result).</li>
  * </ul>
- * Statements run with the execution profile of the settings (consistency of the application, e.g. the profile of
- * the journal). A queue partition is written by one entity at a time: no lightweight transactions.
+ * Statements run with the execution profile of the settings (e.g. the profile of the journal). A queue partition is
+ * written by one entity at a time: no lightweight transactions.
+ * <p>
+ * Read-your-writes is required: a partition decides by what it reads right after it wrote - a short read of the head
+ * of a lane is "no more tasks there", the requests of a task decide whether it waits already - and its entity may
+ * move to another node between the write and the read. The consistency of the profile must therefore be
+ * {@code QUORUM}, {@code LOCAL_QUORUM} (one data center does the writes and the reads) or {@code ALL}, for reads and
+ * writes alike; {@link #create} refuses another one.
  */
 public final class CqlTaskStore implements TaskStore {
     /**
@@ -66,6 +77,11 @@ public final class CqlTaskStore implements TaskStore {
 
     private static final String TASKS = "queue_tasks";
     private static final String REQUESTS = "queue_requests";
+    /**
+     * Consistency levels with which a read sees every write before it (both of the level).
+     */
+    private static final Set<String> READ_YOUR_WRITES = Set.of(
+        DefaultConsistencyLevel.QUORUM.name(), DefaultConsistencyLevel.LOCAL_QUORUM.name(), DefaultConsistencyLevel.ALL.name());
 
     private final CqlSession session;
     private final Settings settings;
@@ -73,6 +89,7 @@ public final class CqlTaskStore implements TaskStore {
     private final PreparedStatement read;
     private final PreparedStatement remove;
     private final PreparedStatement drop;
+    private final PreparedStatement dropBelow;
     private final PreparedStatement requests;
     private final PreparedStatement putRequest;
     private final PreparedStatement removeRequest;
@@ -88,6 +105,7 @@ public final class CqlTaskStore implements TaskStore {
             + " meta FROM " + tasks + " WHERE partition = ? AND lane = ? AND bucket = ? AND seq >= ? AND seq < ? LIMIT ?");
         this.remove = session.prepare("DELETE FROM " + tasks + " WHERE partition = ? AND lane = ? AND bucket = ? AND seq = ?");
         this.drop = session.prepare("DELETE FROM " + tasks + " WHERE partition = ? AND lane = ? AND bucket = ?");
+        this.dropBelow = session.prepare("DELETE FROM " + tasks + " WHERE partition = ? AND lane = ? AND bucket = ? AND seq < ?");
         this.requests = session.prepare("SELECT client, consumer, id, tags, lane, seq, payload_hash FROM " + requestsTable
             + " WHERE partition = ? AND task_id = ?");
         this.putRequest = session.prepare("INSERT INTO " + requestsTable + " (partition, task_id, client, consumer, id, tags, lane,"
@@ -98,8 +116,15 @@ public final class CqlTaskStore implements TaskStore {
 
     /**
      * Prepares the statements: the tables must exist.
+     *
+     * @throws IllegalArgumentException the consistency of the profile does not give read-your-writes
      */
     public static CqlTaskStore create(CqlSession session, Settings settings) {
+        final DriverConfig config = session.getContext().getConfig();
+        final DriverExecutionProfile profile = settings.profile() == null
+            ? config.getDefaultProfile()
+            : config.getProfile(settings.profile());
+        requireReadYourWrites(profile.getString(DefaultDriverOption.REQUEST_CONSISTENCY), settings.profile());
         return new CqlTaskStore(session, settings);
     }
 
@@ -167,6 +192,28 @@ public final class CqlTaskStore implements TaskStore {
         final List<CompletableFuture<Void>> drops = new ArrayList<>();
         for (long bucket = bucket(from); bucket < bucket(to); bucket++) {
             drops.add(execute(drop.bind(partition.value(), lane, bucket)).toCompletableFuture());
+        }
+        return CompletableFuture.allOf(drops.toArray(CompletableFuture[]::new));
+    }
+
+    /**
+     * Drops the buckets all of whose slots are below {@code to}, from the bucket of {@code from}, and the slots below
+     * {@code to} of the bucket of {@code to} by a range delete: a partition delete there would hide a task written
+     * later at a higher slot by a node whose clock is behind.
+     */
+    @Override
+    public CompletionStage<Void> clear(
+        PartitionKey partition,
+        int lane,
+        long from,
+        long to
+    ) {
+        final List<CompletableFuture<Void>> drops = new ArrayList<>();
+        for (long bucket = bucket(from); bucket < bucket(to); bucket++) {
+            drops.add(execute(drop.bind(partition.value(), lane, bucket)).toCompletableFuture());
+        }
+        if (to % settings.bucketSize() != 0) {
+            drops.add(execute(dropBelow.bind(partition.value(), lane, bucket(to), to)).toCompletableFuture());
         }
         return CompletableFuture.allOf(drops.toArray(CompletableFuture[]::new));
     }
@@ -255,6 +302,17 @@ public final class CqlTaskStore implements TaskStore {
         return settings.profile() == null
             ? statement
             : statement.setExecutionProfileName(settings.profile());
+    }
+
+    /**
+     * @param consistency of the requests of the profile
+     * @throws IllegalArgumentException not one that gives read-your-writes
+     */
+    static void requireReadYourWrites(String consistency, String profile) {
+        if (!READ_YOUR_WRITES.contains(consistency)) {
+            throw new IllegalArgumentException("consistency " + consistency + " of the profile " + (profile == null ? "default" : profile)
+                + " does not give read-your-writes, the task store needs one of " + READ_YOUR_WRITES);
+        }
     }
 
     private long bucket(long seq) {

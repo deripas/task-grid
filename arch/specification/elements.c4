@@ -20,7 +20,7 @@ specification {
     }
   }
 
-  // A process that is deployed: an application, a sidecar.
+  // A process that is deployed: an application, a runner.
   element container {
     notation 'Container'
     style {

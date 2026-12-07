@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: worker-stand
+  threads:
+    virtual:
+      enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # prometheus: the load of the pools (task_grid_worker_*) and of the generator (worker_stand_*)
+        include: health,prometheus
+
+task-grid:
+  node:
+    cluster:
+      # the actor system: the same on every node
+      name: worker-stand
+      host: ${PEKKO_HOST:127.0.0.1}
+      port: ${PEKKO_PORT:25520}
+      # host:port of the nodes to join through, comma separated, the same order on every node; empty - this node alone
+      # (only with min-members 1: several nodes without seed nodes fail to start)
+      seed-nodes: ${PEKKO_SEED_NODES:}
+      # the nodes of the deployment: the cluster starts with all of them
+      min-members: ${PEKKO_MIN_MEMBERS:1}
+      join-timeout: 60s
+    # keepalive and connection age - the defaults of the starter, as url-manager
+    grpc:
+      port: 9090
+
+worker-stand:
+  node-id: ${HOSTNAME:worker-node}
+  # no result of an attempt this long - its partition gets the next one; must be above the longest wait of an attempt
+  # in the pools plus their longest fence window (~110 s with the defaults), checked at start
+  attempt-timeout: 2m
+  # the limit of a handler call by kind, as HANDLER_TIMEOUT of its runners; a kind not listed - 30 s
+  run-within:
+    fetch: 5s
+  # per node, shaped as the production kinds (scaled down): fetch - many hosts, HRW to warm connections, a handler
+  # call of 300-700 ms; js - 3-7 s, any runner; page-speed - 6-10 s, many small runners. The echo handlers answer
+  # after those delays (compose.yaml).
+  load:
+    fetch:
+      rate: ${LOAD_FETCH_RATE:12}
+      partitions: 100
+      affinity: true
+    js:
+      rate: ${LOAD_JS_RATE:0.5}
+      partitions: 30
+      affinity: false
+    page-speed:
+      rate: ${LOAD_PAGE_SPEED_RATE:0.3}
+      partitions: 30
+      affinity: false

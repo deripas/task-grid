@@ -1,6 +1,8 @@
 package io.github.deripas.taskgrid.store.cql;
 
 import com.datastax.oss.driver.api.core.CqlSession;
+import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
+import com.datastax.oss.driver.api.core.config.DriverConfigLoader;
 import io.github.deripas.taskgrid.queue.PartitionKey;
 import io.github.deripas.taskgrid.queue.store.Slot;
 import io.github.deripas.taskgrid.queue.store.StoredRequest;
@@ -51,6 +53,9 @@ class CqlTaskStoreIT {
         session = CqlSession.builder()
             .addContactPoint(new InetSocketAddress(scylla.getHost(), scylla.getMappedPort(CQL_PORT)))
             .withLocalDatacenter("datacenter1")
+            .withConfigLoader(DriverConfigLoader.programmaticBuilder()
+                .withString(DefaultDriverOption.REQUEST_CONSISTENCY, "LOCAL_QUORUM")
+                .build())
             .build();
         session.execute("CREATE KEYSPACE IF NOT EXISTS " + KEYSPACE
             + " WITH replication = {'class': 'NetworkTopologyStrategy', 'datacenter1': 1}");
@@ -96,6 +101,21 @@ class CqlTaskStoreIT {
         join(store.release(key, 0, 0, 5));
 
         assertEquals(List.of("r3", "r4", "r5", "r6"), ids(join(store.read(key, 0, 0, 7, 10))));
+    }
+
+    /**
+     * Clear drops every slot below the bound, those of the bucket in progress too; the slots above stay.
+     */
+    @Test
+    void clearDropsEverySlotBelowTheBound() {
+        final PartitionKey key = new PartitionKey("k:clear");
+        for (int seq = 0; seq < 8; seq++) {
+            join(store.put(key, new Slot(0, seq), task("c" + seq)));
+        }
+        join(store.release(key, 0, 0, 4));
+        join(store.clear(key, 0, 4, 7));
+
+        assertEquals(List.of("c7"), ids(join(store.read(key, 0, 0, 8, 10))));
     }
 
     @Test

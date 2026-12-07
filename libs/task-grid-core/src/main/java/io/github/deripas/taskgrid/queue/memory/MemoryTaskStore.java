@@ -84,6 +84,19 @@ public final class MemoryTaskStore implements TaskStore {
         return done();
     }
 
+    /**
+     * The same as {@link #release}: nothing is deferred here.
+     */
+    @Override
+    public synchronized CompletionStage<Void> clear(
+        PartitionKey partition,
+        int lane,
+        long from,
+        long to
+    ) {
+        return release(partition, lane, from, to);
+    }
+
     @Override
     public synchronized CompletionStage<List<StoredRequest>> requests(PartitionKey partition, TaskId taskId) {
         final Map<RequestId, StoredRequest> written = requests.getOrDefault(new TaskKey(partition, taskId), Map.of());

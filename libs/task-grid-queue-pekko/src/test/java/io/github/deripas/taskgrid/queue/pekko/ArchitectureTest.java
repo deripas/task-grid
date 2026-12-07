@@ -13,10 +13,11 @@ import static com.tngtech.archunit.library.Architectures.layeredArchitecture;
  * Architecture rules of task-grid-queue-pekko, checked by the regular build ({@code make verify}).
  * <pre>
  *   pekko          PekkoTaskQueue (port TaskQueue), PartitionEntity (sharded event-sourced engine of a Partition),
- *                  Receivers (callbacks of the node)
+ *                  JournalEraser (erases the journal of a partition that passivates empty)
  *     ↓
- *   core           task, queue, queue.partition, queue.store (the port of the tasks of the partitions, given by the
- *                  application) of task-grid-core (not its implementations, not worker)
+ *   core           task, queue (with Receivers - the callbacks of the node), queue.partition (Partition,
+ *                  PartitionStore), queue.store (the port of the tasks of the partitions, given by the application)
+ *                  of task-grid-core (not its implementations, not worker)
  * </pre>
  * Jackson for the types of the core - task-grid-pekko-core.
  * The application creates the actor system (cluster, journal) and connects the queue to a worker (Dispatcher).

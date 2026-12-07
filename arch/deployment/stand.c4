@@ -1,34 +1,34 @@
-// The docker compose stand, profile cluster: three nodes in one Pekko cluster behind one network alias, two pods of
-// a fetcher with its sidecar, ScyllaDB, SeaweedFS, RabbitMQ and a fake site.
+// The docker compose stand: three nodes in one Pekko cluster behind one network alias, two pods of
+// a fetcher with its runner, ScyllaDB, SeaweedFS, RabbitMQ and a fake site.
 
 deployment {
 
-  environment stand 'Stand: docker compose, profile cluster' {
+  environment stand 'Stand: docker compose' {
 
-    service url-manager-1 'url-manager-cluster-1' {
+    service url-manager-1 'url-manager-1' {
       description 'Port 8081 - HTTP; the gRPC port behind the alias url-manager'
       instance = instanceOf crawler.url-manager
     }
 
-    service url-manager-2 'url-manager-cluster-2' {
+    service url-manager-2 'url-manager-2' {
       description 'Port 8082 - HTTP; StandIT stops it in the middle of a crawl'
       instance = instanceOf crawler.url-manager
     }
 
-    service url-manager-3 'url-manager-cluster-3' {
+    service url-manager-3 'url-manager-3' {
       description 'Port 8083 - HTTP'
       instance = instanceOf crawler.url-manager
     }
 
-    pod fetcher-1 'fetcher-1 + sidecar-1' {
-      description 'The sidecar shares the network of its fetcher and calls it on localhost'
+    pod fetcher-1 'fetcher-1 + runner-1' {
+      description 'The runner shares the network of its fetcher and calls it on localhost'
       fetcher = instanceOf crawler.fetcher
-      sidecar = instanceOf crawler.handler-sidecar
+      runner = instanceOf crawler.runner
     }
 
-    pod fetcher-2 'fetcher-2 + sidecar-2' {
+    pod fetcher-2 'fetcher-2 + runner-2' {
       fetcher = instanceOf crawler.fetcher
-      sidecar = instanceOf crawler.handler-sidecar
+      runner = instanceOf crawler.runner
     }
 
     service scylla 'scylla' {
@@ -41,7 +41,7 @@ deployment {
       instance = instanceOf crawler.blob-storage
     }
 
-    service rabbitmq 'rabbitmq-cluster' {
+    service rabbitmq 'rabbitmq' {
       instance = instanceOf crawler.rabbitmq
     }
 

@@ -1,0 +1,186 @@
+# Worker stand: task-grid-worker-pekko and runner alone. Three nodes in a Pekko cluster make attempts of the
+# kinds fetch, js and page-speed, shaped as in production and scaled down (a load generator with partitions in place of
+# a queue); an echo handler behind each runner answers after a delay by kind and logs its calls. No storage, no broker.
+# Run: make worker-stand (builds the jar first); details - README.md.
+name: task-grid-worker-stand
+
+x-node: &node
+  build: ./node
+  image: task-grid/worker-stand-node:stand
+  # the heap is 75% of it (MaxRAMPercentage of the image)
+  mem_limit: 512m
+  stop_grace_period: 30s
+  # a node that does not get into the cluster in time (task-grid.node.cluster.join-timeout) exits: start it again
+  restart: on-failure
+
+# every node is a seed node, the same order everywhere; the cluster starts with all three
+x-node-env: &node-env
+  PEKKO_SEED_NODES: node-1:25520,node-2:25520,node-3:25520
+  PEKKO_MIN_MEMBERS: "3"
+
+# the delays of the handler calls by kind: fetch 300-700 ms, js 3-7 s, page-speed 6-10 s
+x-echo: &echo
+  build: ./echo
+  image: task-grid/worker-stand-echo:stand
+  environment:
+    DELAYS: fetch:300ms-700ms,js:3s-7s,page-speed:6s-10s
+
+# a pod: the runner shares the network of its echo and calls it on localhost; it connects to one node, a random one
+# behind the alias node
+x-runner: &runner
+  build: ../../runner
+  image: task-grid/runner:stand
+
+# fetch: few large runners (HRW by host); js: a few; page-speed: many small ones
+x-fetch-env: &fetch-env
+  NODE_ADDRESS: node:9090
+  HANDLER_TARGET: localhost:50051
+  HANDLER_METHOD: /echo.Echo/Echo
+  KIND: fetch
+  CAPACITY: "16"
+  HANDLER_TIMEOUT: 5s
+
+x-js-env: &js-env
+  NODE_ADDRESS: node:9090
+  HANDLER_TARGET: localhost:50051
+  HANDLER_METHOD: /echo.Echo/Echo
+  KIND: js
+  CAPACITY: "4"
+  HANDLER_TIMEOUT: 30s
+
+x-page-speed-env: &page-speed-env
+  NODE_ADDRESS: node:9090
+  HANDLER_TARGET: localhost:50051
+  HANDLER_METHOD: /echo.Echo/Echo
+  KIND: page-speed
+  CAPACITY: "2"
+  HANDLER_TIMEOUT: 30s
+
+services:
+  node-1:
+    <<: *node
+    environment:
+      <<: *node-env
+      PEKKO_HOST: node-1
+    ports: ["8091:8080"]
+    networks:
+      default:
+        aliases: [node]
+  node-2:
+    <<: *node
+    environment:
+      <<: *node-env
+      PEKKO_HOST: node-2
+    ports: ["8092:8080"]
+    networks:
+      default:
+        aliases: [node]
+  node-3:
+    <<: *node
+    environment:
+      <<: *node-env
+      PEKKO_HOST: node-3
+    ports: ["8093:8080"]
+    networks:
+      default:
+        aliases: [node]
+
+  echo-fetch-1:
+    <<: *echo
+  runner-fetch-1:
+    <<: *runner
+    network_mode: service:echo-fetch-1
+    depends_on: [echo-fetch-1]
+    environment:
+      <<: *fetch-env
+      WORKER_ID: fetch-1
+
+  echo-fetch-2:
+    <<: *echo
+  runner-fetch-2:
+    <<: *runner
+    network_mode: service:echo-fetch-2
+    depends_on: [echo-fetch-2]
+    environment:
+      <<: *fetch-env
+      WORKER_ID: fetch-2
+
+  echo-js-1:
+    <<: *echo
+  runner-js-1:
+    <<: *runner
+    network_mode: service:echo-js-1
+    depends_on: [echo-js-1]
+    environment:
+      <<: *js-env
+      WORKER_ID: js-1
+
+  echo-js-2:
+    <<: *echo
+  runner-js-2:
+    <<: *runner
+    network_mode: service:echo-js-2
+    depends_on: [echo-js-2]
+    environment:
+      <<: *js-env
+      WORKER_ID: js-2
+
+  echo-js-3:
+    <<: *echo
+  runner-js-3:
+    <<: *runner
+    network_mode: service:echo-js-3
+    depends_on: [echo-js-3]
+    environment:
+      <<: *js-env
+      WORKER_ID: js-3
+
+  echo-page-speed-1:
+    <<: *echo
+  runner-page-speed-1:
+    <<: *runner
+    network_mode: service:echo-page-speed-1
+    depends_on: [echo-page-speed-1]
+    environment:
+      <<: *page-speed-env
+      WORKER_ID: page-speed-1
+
+  echo-page-speed-2:
+    <<: *echo
+  runner-page-speed-2:
+    <<: *runner
+    network_mode: service:echo-page-speed-2
+    depends_on: [echo-page-speed-2]
+    environment:
+      <<: *page-speed-env
+      WORKER_ID: page-speed-2
+
+  echo-page-speed-3:
+    <<: *echo
+  runner-page-speed-3:
+    <<: *runner
+    network_mode: service:echo-page-speed-3
+    depends_on: [echo-page-speed-3]
+    environment:
+      <<: *page-speed-env
+      WORKER_ID: page-speed-3
+
+  echo-page-speed-4:
+    <<: *echo
+  runner-page-speed-4:
+    <<: *runner
+    network_mode: service:echo-page-speed-4
+    depends_on: [echo-page-speed-4]
+    environment:
+      <<: *page-speed-env
+      WORKER_ID: page-speed-4
+
+  echo-page-speed-5:
+    <<: *echo
+  runner-page-speed-5:
+    <<: *runner
+    network_mode: service:echo-page-speed-5
+    depends_on: [echo-page-speed-5]
+    environment:
+      <<: *page-speed-env
+      WORKER_ID: page-speed-5

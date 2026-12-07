@@ -10,14 +10,17 @@ import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayDeque;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A subscription of a box as a server stream: one reply at a time - made on the executor, sent, and only then the
- * next one is requested from the box, when the stream is ready (flow control of gRPC). Calls of the stream are
- * serialized by its lock: replies, the end of the subscription and the cancellation come from different threads.
+ * next one is requested from the box, when the stream is ready (flow control of gRPC). Replies are made and sent in
+ * the order they came, one task on the executor at a time (also if more came than were requested). Calls of the
+ * stream are serialized by its lock: replies, the end of the subscription and the cancellation come from different
+ * threads.
  */
 @Slf4j
 final class ResultStream implements Flow.Subscriber<Reply> {
@@ -29,11 +32,19 @@ final class ResultStream implements Flow.Subscriber<Reply> {
      * The stream was not ready after a reply: the next one is requested by its ready handler.
      */
     private final AtomicBoolean waitingForReady = new AtomicBoolean();
+    /**
+     * Replies come in and are not sent yet, in order; guarded by {@code this}.
+     */
+    private final ArrayDeque<Reply> pending = new ArrayDeque<>();
     private volatile Flow.Subscription subscription;
     /**
      * Guarded by {@code this}.
      */
     private boolean done;
+    /**
+     * A task on the executor sends the pending replies; guarded by {@code this}.
+     */
+    private boolean draining;
 
     ResultStream(
         Box box,
@@ -63,7 +74,17 @@ final class ResultStream implements Flow.Subscriber<Reply> {
 
     @Override
     public void onNext(Reply reply) {
-        executor.execute(() -> send(reply));
+        synchronized (this) {
+            if (done) {
+                return;
+            }
+            pending.add(reply);
+            if (draining) {
+                return;
+            }
+            draining = true;
+        }
+        executor.execute(this::drain);
     }
 
     @Override
@@ -81,6 +102,23 @@ final class ResultStream implements Flow.Subscriber<Reply> {
                 done = true;
                 stream.onCompleted();
             }
+        }
+    }
+
+    private void drain() {
+        while (true) {
+            final Reply next;
+            synchronized (this) {
+                next = done
+                    ? null
+                    : pending.poll();
+                if (next == null) {
+                    pending.clear();
+                    draining = false;
+                    return;
+                }
+            }
+            send(next);
         }
     }
 

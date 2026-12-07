@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.deripas</groupId>
+        <artifactId>crawler</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <!-- Crawler front and task node: client API, queue, remote worker of the fetch kind -->
+    <artifactId>url-manager</artifactId>
+    <packaging>jar</packaging>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- the node: Pekko cluster lifecycle, gRPC server, pool metrics (task-grid.node.*) -->
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-node-spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-worker-remote</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-worker-pekko</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-gateway-grpc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-gateway-amqp</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-mailbox-pekko</artifactId>
+        </dependency>
+        <!-- metrics of the worker pools for autoscaling (the node starter): /actuator/prometheus -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <!-- cluster mode: persistent queue in a Pekko cluster, journal in ScyllaDB -->
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-queue-pekko</artifactId>
+        </dependency>
+        <!-- the waiting fetches and their requests in ScyllaDB, next to the journal -->
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>task-grid-store-cql</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.pekko</groupId>
+            <artifactId>pekko-persistence-cassandra_${scala.binary.version}</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.pekko</groupId>
+            <artifactId>pekko-slf4j_${scala.binary.version}</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>fetcher-api</artifactId>
+        </dependency>
+        <!-- client protocol over RabbitMQ (src/main/proto): messages only -->
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-netty-shaded</artifactId>
+        </dependency>
+        <!-- reads large results from S3: HttpClient 5 instead of the default clients of the SDK -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>apache-client</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>software.amazon.awssdk</groupId>
+                    <artifactId>netty-nio-client</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>apache5-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.github.luben</groupId>
+            <artifactId>zstd-jni</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- end to end (UrlManagerIT): the fetcher runs in the test JVM behind the real runner image -->
+        <dependency>
+            <groupId>io.github.deripas</groupId>
+            <artifactId>fetcher</artifactId>
+            <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.slf4j</groupId>
+                    <artifactId>slf4j-simple</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.wiremock</groupId>
+            <artifactId>wiremock-standalone</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- target/url-manager.jar: the image of the stand (Dockerfile) copies it -->
+        <finalName>url-manager</finalName>
+        <extensions>
+            <!-- os.detected.classifier: platform of the protoc binaries -->
+            <extension>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>${os-maven-plugin.version}</version>
+            </extension>
+        </extensions>
+        <plugins>
+            <plugin>
+                <groupId>org.xolstice.maven.plugins</groupId>
+                <!-- messages only: the gRPC goal of the managed execution finds no service and generates nothing -->
+                <artifactId>protobuf-maven-plugin</artifactId>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>repackage</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <id>it</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <!-- the repackaged jar keeps classes in BOOT-INF: test against the classes -->
+                            <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+                            <systemPropertyVariables>
+                                <runner.dir>${project.basedir}/../../../runner</runner.dir>
+                            </systemPropertyVariables>
+                            <!-- the whole stand, minutes per profile: make stand-it -->
+                            <excludes>
+                                <exclude>**/StandIT.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- StandIT: the docker-compose stand of ../stand; images from the jars of this build -->
+        <profile>
+            <id>stand</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <classesDirectory>${project.build.outputDirectory}</classesDirectory>
+                            <includes>
+                                <include>**/StandIT.java</include>
+                            </includes>
+                            <systemPropertyVariables>
+                                <stand.dir>${project.basedir}/../stand</stand.dir>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

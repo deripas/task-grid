@@ -2,7 +2,6 @@ package io.github.deripas.taskgrid.gateway;
 
 import io.github.deripas.taskgrid.dispatch.Dispatcher;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
-import io.github.deripas.taskgrid.mailbox.MailboxSink;
 import io.github.deripas.taskgrid.mailbox.memory.MemoryMailbox;
 import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
@@ -105,6 +104,33 @@ class GatewayTest {
             call = join(gateway.call(REST, id("b"), task("b"), WAIT));
         }
         assertInstanceOf(Call.Done.class, call);
+    }
+
+    /**
+     * A call that stops waiting - done, timed out, busy - leaves nothing behind; one of several calls of an id does not
+     * end the wait of the others.
+     */
+    @Test
+    void callForgetsTheRequestWhenItStopsWaiting() {
+        gate = new CompletableFuture<>();
+        final CompletionStage<Call> waiting = gateway.call(REST, id("a"), task("a"), WAIT);
+        assertInstanceOf(Call.TimedOut.class, join(gateway.call(REST, id("a"), task("a"), Duration.ofMillis(100))));
+        assertEquals(1, gateway.waiting(), "the other call of a still waits");
+        assertInstanceOf(Call.Busy.class, join(gateway.call(REST, id("b"), task("b"), WAIT)));
+        assertEquals(1, gateway.waiting());
+
+        gate.complete(null);
+        assertInstanceOf(Call.Done.class, join(waiting));
+        assertEquals(0, gateway.waiting());
+        assertInstanceOf(Call.Done.class, join(gateway.call(AMQP, id("c"), task("c"), WAIT)));
+        assertEquals(0, gateway.waiting());
+    }
+
+    @Test
+    void timedOutCallLeavesNothingBehind() {
+        gate = new CompletableFuture<>();
+        assertInstanceOf(Call.TimedOut.class, join(gateway.call(REST, id("a"), task("a"), Duration.ofMillis(100))));
+        assertEquals(0, gateway.waiting());
     }
 
     @Test

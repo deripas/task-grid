@@ -11,9 +11,10 @@
     </parent>
 
     <!--
-        Worker for handlers behind handler-sidecar: attempts go to sidecars connected over gRPC, by their credits.
-        The protocol (src/main/proto) is shared with the Go sidecar. The gRPC transport (netty, ...) is chosen
-        by the application: the library depends only on the API and stubs.
+        Handlers behind runner: the protocol (src/main/proto, shared with the Go runner), its gRPC adapter
+        and the pool of a kind as a state machine (credit, affinity, sessions). The engine that runs the pool -
+        task-grid-worker-pekko. The gRPC transport (netty, ...) is chosen by the application: the library depends
+        only on the API and stubs.
     -->
     <artifactId>task-grid-worker-remote</artifactId>
     <packaging>jar</packaging>
@@ -65,23 +66,6 @@
             <artifactId>grpc-inprocess</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- SidecarCompatibilityIT: node and test handler over TCP, handler-sidecar in a container -->
-        <dependency>
-            <groupId>io.grpc</groupId>
-            <artifactId>grpc-netty-shaded</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.testcontainers</groupId>
-            <artifactId>testcontainers</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <!-- reads the objects the sidecar puts into blob storage (SidecarCompatibilityIT) -->
-        <dependency>
-            <groupId>com.github.luben</groupId>
-            <artifactId>zstd-jni</artifactId>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
 
     <build>
@@ -101,23 +85,4 @@
         </plugins>
     </build>
 
-    <profiles>
-        <!-- make it: compatibility with the real handler-sidecar image; needs Docker -->
-        <profile>
-            <id>it</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-failsafe-plugin</artifactId>
-                        <configuration>
-                            <systemPropertyVariables>
-                                <handler-sidecar.dir>${project.basedir}/../../handler-sidecar</handler-sidecar.dir>
-                            </systemPropertyVariables>
-                        </configuration>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-    </profiles>
 </project>

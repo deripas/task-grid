@@ -1,0 +1,126 @@
+# Architecture rules of runner. Check: make arch (go tool -modfile=tools.mod arch-go)
+#
+#   cmd/runner -> internal/app -> internal/node, internal/handler, internal/blob (adapters)
+#                                     \-> internal/runner (core: ports, lifecycle)
+#                                     \-> internal/config -> Config of node, runner, handler and blob
+#   adapters -> ports of the core (only internal/node: Hello, MovedError, ErrRejected and the interfaces Node / Session
+#               it implements) and internal/domain
+#   core -> internal/domain; the protocol (internal/gen) and libraries - only in the adapters
+#
+# Patterns: "**.x.**" - package x and its subpackages. Tests (*_test.go) are not checked by arch-go.
+# External package - a path with a dot in the first segment (google.golang.org/...); the standard library is free.
+version: 1
+threshold:
+  compliance: 100
+  coverage: 100
+
+dependenciesRules:
+  # Entry point - only starts app.
+  - package: "**.cmd.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.app.**"
+    shouldNotDependsOn:
+      external:
+        - "github.com.**"
+        - "google.golang.org.**"
+
+  # Assembly: knows everybody, nobody but cmd knows it (checked by the allowlists below).
+  - package: "**.internal.app.**"
+    shouldNotDependsOn:
+      internal:
+        - "**.cmd.**"
+
+  # Domain - pure types: neither internal packages nor libraries.
+  - package: "**.internal.domain.**"
+    shouldNotDependsOn:
+      internal:
+        - "github.com.deripas.task-grid.runner.**"
+      external:
+        - "github.com.**"
+        - "google.golang.org.**"
+
+  # Settings: env -> Config of the packages (fields and their meaning belong to the owner; here only names of
+  # the variables and checks); no libraries.
+  - package: "**.internal.config.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.runner"
+        - "**.internal.handler"
+        - "**.internal.node"
+        - "**.internal.blob"
+    shouldNotDependsOn:
+      external:
+        - "github.com.**"
+        - "google.golang.org.**"
+
+  # Core: domain. Node and handler - only through ports (ports.go):
+  # neither the protocol (gen) nor gRPC nor other libraries.
+  - package: "**.internal.runner.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.domain.**"
+        - "**.internal.runner.**"
+    shouldNotDependsOn:
+      external:
+        - "github.com.**"
+        - "google.golang.org.**"
+
+  # Node adapter: implements the port of the core (types of the port from runner, not its internals),
+  # translates the protocol (gen) <-> domain.
+  - package: "**.internal.node.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.runner"
+        - "**.internal.domain.**"
+        - "**.internal.gen.**"
+      external:
+        - "google.golang.org.**"
+
+  # Handler adapter: domain and gRPC; the protocol of the node is not needed.
+  - package: "**.internal.handler.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.domain.**"
+        - "**.internal.handler.**"
+      external:
+        - "google.golang.org.**"
+
+  # Blob adapter: implements the port Blobs (needs only domain types), S3 client and zstd; neither the protocol
+  # of the node nor gRPC.
+  - package: "**.internal.blob.**"
+    shouldOnlyDependsOn:
+      internal:
+        - "**.internal.domain.**"
+      external:
+        - "github.com.minio.**"
+        - "github.com.klauspost.**"
+
+  # Generated code - only protobuf / gRPC.
+  - package: "**.internal.gen.**"
+    shouldNotDependsOn:
+      internal:
+        - "**.internal.app.**"
+        - "**.internal.runner.**"
+        - "**.internal.node.**"
+        - "**.internal.handler.**"
+        - "**.internal.blob.**"
+        - "**.internal.domain.**"
+        - "**.internal.config.**"
+    shouldOnlyDependsOn:
+      external:
+        - "google.golang.org.**"
+
+contentsRules:
+  # Domain and settings are data, no interfaces: ports are declared by their consumer (the core).
+  - package: "**.internal.domain.**"
+    shouldNotContainInterfaces: true
+  - package: "**.internal.config.**"
+    shouldNotContainInterfaces: true
+  # Adapters implement ports of the core and introduce no interfaces of their own.
+  - package: "**.internal.node"
+    shouldNotContainInterfaces: true
+  - package: "**.internal.handler"
+    shouldNotContainInterfaces: true
+  - package: "**.internal.blob"
+    shouldNotContainInterfaces: true

@@ -49,9 +49,9 @@ public final class AmqpGateway implements AutoCloseable {
         this.settings = settings;
         this.publisher = new ConfirmedPublisher(settings.contentType());
         this.requests = switch (settings.ack()) {
-            case AFTER_REPLY -> new AckAfterReply(gateway, codec, publisher, executor, settings.timeout());
+            case AFTER_REPLY -> new AckAfterReply(gateway, codec, publisher, executor, settings.requeueBackoff(), settings.timeout());
             case AFTER_SUBMIT -> {
-                final AckAfterSubmit afterSubmit = new AckAfterSubmit(queue, codec, publisher, executor);
+                final AckAfterSubmit afterSubmit = new AckAfterSubmit(queue, codec, publisher, executor, settings.requeueBackoff());
                 queue.onResult(afterSubmit);
                 yield afterSubmit;
             }

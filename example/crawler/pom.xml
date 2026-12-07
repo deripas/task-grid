@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.deripas</groupId>
+        <artifactId>example</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <!--
+        Crawler built on task-grid: an example application, not a library.
+          fetcher-api  fetcher.proto - the handler protocol shared by fetcher and url-manager
+          fetcher      handler: gRPC server over Apache HttpClient, runs behind runner
+          url-manager  Spring Boot application: client protocol (REST, RabbitMQ), task queue, dispatcher
+    -->
+    <artifactId>crawler</artifactId>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>fetcher-api</module>
+        <module>fetcher</module>
+        <module>url-manager</module>
+    </modules>
+
+    <properties>
+        <wiremock.version>3.13.2</wiremock.version>
+        <awssdk.version>2.57.9</awssdk.version>
+        <pekko-persistence-cassandra.version>1.1.0</pekko-persistence-cassandra.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>io.github.deripas</groupId>
+                <artifactId>fetcher-api</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.deripas</groupId>
+                <artifactId>fetcher</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>software.amazon.awssdk</groupId>
+                <artifactId>bom</artifactId>
+                <version>${awssdk.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- journal of the cluster mode of url-manager: Cassandra / ScyllaDB -->
+            <dependency>
+                <groupId>org.apache.pekko</groupId>
+                <artifactId>pekko-persistence-cassandra_${scala.binary.version}</artifactId>
+                <version>${pekko-persistence-cassandra.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.wiremock</groupId>
+                <artifactId>wiremock-standalone</artifactId>
+                <version>${wiremock.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

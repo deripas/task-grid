@@ -58,6 +58,18 @@ public interface TaskStore {
     );
 
     /**
+     * The partition is empty: every slot of the lane below {@code to} is done (those from {@code from} on not released
+     * yet). Unlike {@link #release}, the store drops them all at once, those a release deferred too (a partly done
+     * bucket); slots from {@code to} on are not touched - a task written there later stays.
+     */
+    CompletionStage<Void> clear(
+        PartitionKey partition,
+        int lane,
+        long from,
+        long to
+    );
+
+    /**
      * The requests written for the task, stale ones too.
      */
     CompletionStage<List<StoredRequest>> requests(PartitionKey partition, TaskId taskId);

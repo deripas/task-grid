@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.deripas</groupId>
+        <artifactId>task-grid</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <!--
+        Applications built on task-grid: examples and stands, not libraries; they may use Spring Boot.
+          crawler       url-manager and fetcher, the docker-compose stand of the crawler
+          worker-stand  task-grid-worker-pekko and runner alone: nodes with a load generator, an echo handler
+    -->
+    <artifactId>example</artifactId>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>crawler</module>
+        <module>worker-stand/node</module>
+    </modules>
+
+    <dependencyManagement>
+        <dependencies>
+            <!--
+                Versions of task-grid (gRPC, JUnit, Testcontainers) win over the Spring Boot BOM: the first import of
+                an artifact wins, and the imports of this pom come before those of the root, so the BOMs the Spring
+                Boot BOM manages too are imported again here, before it. gRPC stubs are generated with the plugin of
+                ${grpc.version}; protobuf-java is managed directly in the root.
+            -->
+            <dependency>
+                <groupId>io.grpc</groupId>
+                <artifactId>grpc-bom</artifactId>
+                <version>${grpc.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-bom</artifactId>
+                <version>${testcontainers.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+</project>

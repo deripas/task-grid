@@ -26,7 +26,6 @@ final class AckAfterReply extends Requests {
     static final ClientId CLIENT = new ClientId("amqp");
 
     private final Gateway gateway;
-    private final Executor executor;
     private final Duration timeout;
 
     AckAfterReply(
@@ -34,11 +33,11 @@ final class AckAfterReply extends Requests {
         TaskCodec codec,
         ReplyPublisher replies,
         Executor executor,
+        Backoff backoff,
         Duration timeout
     ) {
-        super(codec, replies);
+        super(codec, replies, executor, backoff);
         this.gateway = gateway;
-        this.executor = executor;
         this.timeout = timeout;
     }
 

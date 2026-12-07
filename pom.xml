@@ -6,7 +6,7 @@
     <!--
         Root of task-grid: versions, plugins and modules for the whole repository. Layout - docs/structure.md.
         Libraries (libs/) must not depend on Spring Boot, so the Spring Boot BOM is imported only by
-        the Spring-based aggregators (crawler-example/, later starters/), not here.
+        the Spring-based aggregators (example/, starters/), not here.
     -->
     <groupId>io.github.deripas</groupId>
     <artifactId>task-grid</artifactId>
@@ -20,9 +20,11 @@
         <module>libs/task-grid-queue-pekko</module>
         <module>libs/task-grid-store-cql</module>
         <module>libs/task-grid-mailbox-pekko</module>
+        <module>libs/task-grid-worker-pekko</module>
         <module>libs/task-grid-gateway-grpc</module>
         <module>libs/task-grid-gateway-amqp</module>
-        <module>crawler-example</module>
+        <module>starters</module>
+        <module>example</module>
     </modules>
 
     <properties>
@@ -46,7 +48,30 @@
         <!-- the version Pekko is built with; other Scala libraries (pekko-persistence-cassandra) bring older ones -->
         <scala.version>2.13.18</scala.version>
 
+        <!-- the build needs them: maven-enforcer-plugin checks -->
+        <required.java.version>[25,)</required.java.version>
+        <required.maven.version>[3.9.6,)</required.maven.version>
+
+        <!-- every plugin of the lifecycle pinned: the defaults of the Maven version would differ between machines -->
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <maven-clean-plugin.version>3.5.0</maven-clean-plugin.version>
+        <maven-resources-plugin.version>3.5.0</maven-resources-plugin.version>
+        <maven-jar-plugin.version>3.5.1</maven-jar-plugin.version>
+        <maven-install-plugin.version>3.1.4</maven-install-plugin.version>
+        <maven-deploy-plugin.version>3.1.4</maven-deploy-plugin.version>
+        <maven-site-plugin.version>3.22.0</maven-site-plugin.version>
+        <maven-dependency-plugin.version>3.11.0</maven-dependency-plugin.version>
         <maven-compiler-plugin.version>3.15.0</maven-compiler-plugin.version>
+
+        <!--
+            Transitive libraries that come in several versions (dependencyConvergence of the enforcer): the highest one
+            of the paths, so the winner does not depend on the order of the dependencies of a module.
+        -->
+        <error-prone-annotations.version>2.50.0</error-prone-annotations.version>
+        <typesafe-config.version>1.4.9</typesafe-config.version>
+        <hdrhistogram.version>2.2.2</hdrhistogram.version>
+        <jnr-ffi.version>2.2.17</jnr-ffi.version>
+        <jnr-constants.version>0.10.4</jnr-constants.version>
         <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
         <protobuf-maven-plugin.version>0.6.1</protobuf-maven-plugin.version>
@@ -92,6 +117,11 @@
             </dependency>
             <dependency>
                 <groupId>io.github.deripas</groupId>
+                <artifactId>task-grid-worker-pekko</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.deripas</groupId>
                 <artifactId>task-grid-gateway-grpc</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -99,6 +129,40 @@
                 <groupId>io.github.deripas</groupId>
                 <artifactId>task-grid-gateway-amqp</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.deripas</groupId>
+                <artifactId>task-grid-node-spring-boot-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <!-- grpc, protobuf, guava, caffeine -->
+            <dependency>
+                <groupId>com.google.errorprone</groupId>
+                <artifactId>error_prone_annotations</artifactId>
+                <version>${error-prone-annotations.version}</version>
+            </dependency>
+            <!-- pekko, pekko-persistence-cassandra, java-driver-core -->
+            <dependency>
+                <groupId>com.typesafe</groupId>
+                <artifactId>config</artifactId>
+                <version>${typesafe-config.version}</version>
+            </dependency>
+            <!-- micrometer, java-driver-core -->
+            <dependency>
+                <groupId>org.hdrhistogram</groupId>
+                <artifactId>HdrHistogram</artifactId>
+                <version>${hdrhistogram.version}</version>
+            </dependency>
+            <!-- lmdbjava (pekko-distributed-data), jnr-posix (java-driver-core) -->
+            <dependency>
+                <groupId>com.github.jnr</groupId>
+                <artifactId>jnr-ffi</artifactId>
+                <version>${jnr-ffi.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.github.jnr</groupId>
+                <artifactId>jnr-constants</artifactId>
+                <version>${jnr-constants.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.scala-lang</groupId>
@@ -176,6 +240,46 @@
             <plugins>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-enforcer-plugin</artifactId>
+                    <version>${maven-enforcer-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>${maven-clean-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>${maven-resources-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>${maven-jar-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>${maven-install-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-deploy-plugin</artifactId>
+                    <version>${maven-deploy-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-site-plugin</artifactId>
+                    <version>${maven-site-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-dependency-plugin</artifactId>
+                    <version>${maven-dependency-plugin.version}</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>
                     <version>${maven-compiler-plugin.version}</version>
                     <configuration>
@@ -234,5 +338,33 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>${required.java.version}</version>
+                                </requireJavaVersion>
+                                <requireMavenVersion>
+                                    <version>${required.maven.version}</version>
+                                </requireMavenVersion>
+                                <dependencyConvergence/>
+                                <requirePluginVersions>
+                                    <message>pin the version of the plugin in the pluginManagement of the root</message>
+                                </requirePluginVersions>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
     </build>
 </project>

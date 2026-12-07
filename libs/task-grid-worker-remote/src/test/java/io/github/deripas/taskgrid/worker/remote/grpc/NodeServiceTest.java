@@ -4,11 +4,12 @@ import com.google.protobuf.ByteString;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.AttemptStatus;
 import io.github.deripas.taskgrid.task.Blob;
-import io.github.deripas.taskgrid.worker.remote.Session;
-import io.github.deripas.taskgrid.worker.remote.SessionChannel;
-import io.github.deripas.taskgrid.worker.remote.SidecarHello;
-import io.github.deripas.taskgrid.worker.remote.Sidecars;
-import io.github.deripas.taskgrid.worker.remote.WorkerId;
+import io.github.deripas.taskgrid.task.TaskId;
+import io.github.deripas.taskgrid.worker.remote.domain.RunnerHello;
+import io.github.deripas.taskgrid.worker.remote.domain.WorkerId;
+import io.github.deripas.taskgrid.worker.remote.port.Runners;
+import io.github.deripas.taskgrid.worker.remote.port.Session;
+import io.github.deripas.taskgrid.worker.remote.port.SessionChannel;
 import io.github.deripas.taskgrid.worker.remote.v1.BlobRef;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteRequest;
 import io.github.deripas.taskgrid.worker.remote.v1.CompleteResponse;
@@ -21,22 +22,23 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * Translation of {@code Complete} to the domain: inline body, reference to blob storage, rejected requests; OK only once
- * the result is taken.
+ * Translation of {@code Complete} to the domain: inline body, reference to blob storage, rejected requests, an attempt
+ * not started; OK only once the result is taken.
  */
 class NodeServiceTest {
     private final List<AttemptResult> completed = new ArrayList<>();
+    private final List<String> notStarted = new ArrayList<>();
     private CompletableFuture<Void> taken = CompletableFuture.completedFuture(null);
-    private final NodeService service = new NodeService(new Sidecars() {
+    private final NodeService service = new NodeService(new Runners() {
         @Override
-        public Session connect(SidecarHello hello, SessionChannel channel) {
+        public Session connect(RunnerHello hello, SessionChannel channel) {
             throw new UnsupportedOperationException();
         }
 
@@ -45,7 +47,28 @@ class NodeServiceTest {
             completed.add(result);
             return taken;
         }
-    });
+
+        @Override
+        public void notStarted(
+            WorkerId workerId,
+            TaskId taskId,
+            int attempt,
+            Map<String, String> meta
+        ) {
+            notStarted.add(workerId.value() + "/" + taskId.value() + "#" + attempt + " " + meta);
+        }
+    }, "node-a");
+
+    /**
+     * Not a result: the attempt goes to a runner again, the queue does not see it.
+     */
+    @Test
+    void notStartedIsNoResult() {
+        assertEquals(Code.OK, complete(done().setStatus(Status.NOT_STARTED).putMeta("kind", "echo").build()));
+
+        assertEquals(List.of("w1/t1#1 {kind=echo}"), notStarted);
+        assertEquals(List.of(), completed);
+    }
 
     @Test
     void inlineBodyBecomesInlineBlob() {
@@ -55,7 +78,7 @@ class NodeServiceTest {
     }
 
     /**
-     * The queue did not take the result (its journal is down): not OK, so the sidecar sends it again.
+     * The queue did not take the result (its journal is down): not OK, so the runner sends it again.
      */
     @Test
     void resultNotTakenIsUnavailable() {

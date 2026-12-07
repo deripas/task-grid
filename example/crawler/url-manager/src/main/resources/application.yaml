@@ -1,0 +1,78 @@
+spring:
+  application:
+    name: url-manager
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # prometheus: load of the worker pools by kind for autoscaling (task_grid_worker_*)
+        include: health,prometheus
+
+task-grid:
+  node:
+    cluster:
+      # the actor system: the same on every node
+      name: url-manager
+      host: ${PEKKO_HOST:127.0.0.1}
+      port: ${PEKKO_PORT:25520}
+      # host:port of the nodes to join through, comma separated, the same order on every node; empty - this node alone
+      # (only with min-members 1: several replicas without seed nodes fail to start)
+      seed-nodes: ${PEKKO_SEED_NODES:}
+      # the nodes of the deployment (replicas): the cluster starts with all of them
+      min-members: ${PEKKO_MIN_MEMBERS:1}
+      join-timeout: 60s
+    grpc:
+      port: 9090
+      # runners ping every 10s (NODE_KEEPALIVE_TIME): permit-time must not be above it
+      # the node pings as often: a runner gone without closing its connection is found in ~15s
+      keepalive:
+        time: 10s
+        timeout: 5s
+        permit-time: 5s
+      # an old connection is closed (GOAWAY), its calls end after the grace: clients reconnect through the load
+      # balancer, subscriptions of the gateway spread over new nodes; a runner reconnects and keeps its attempts
+      connection-age:
+        max: 30m
+        grace: 30s
+      shutdown-timeout: 5s
+
+url-manager:
+  # the consumer of the boxes of this node in the mailbox; unique among the nodes (the container or pod name)
+  node-id: ${HOSTNAME:url-manager}
+  journal:
+    contact-points: ${SCYLLA_CONTACT_POINTS:127.0.0.1:9042}
+    datacenter: ${SCYLLA_DATACENTER:datacenter1}
+  default-timeout: 60s
+  max-timeout: 10m
+  max-attempts: 3
+  # a hung or lost attempt is retried after this; above max-timeout
+  attempt-timeout: 15m
+  crawl-delay: 1s
+  # requests of a client (rest, amqp after-reply) in work at once on this node
+  box-limit: 1000
+  result-ttl: 1m
+  # a page in a reply of the gRPC or RabbitMQ gateway is one message in memory: larger ones are refused (POST /fetch
+  # streams any page); gRPC clients take 4MB by default, max_message_size of RabbitMQ is 16MB by default
+  max-reply-body: 4MB
+  blob:
+    endpoint: ${BLOB_S3_ENDPOINT:}
+    region: ${BLOB_S3_REGION:us-east-1}
+    access-key: ${BLOB_S3_ACCESS_KEY:}
+    secret-key: ${BLOB_S3_SECRET_KEY:}
+  rabbit:
+    enabled: false
+    queue: url-manager.fetch
+    ack: after-reply
+    # requests in work at once per instance, including those waiting for the crawl-delay of their host
+    prefetch: 1000

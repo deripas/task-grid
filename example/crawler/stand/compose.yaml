@@ -1,0 +1,165 @@
+# Stand of the crawler: three url-managers in a Pekko cluster (journal in ScyllaDB), fetchers behind runners,
+# RabbitMQ (one request queue, after-submit), SeaweedFS and a fake site.
+# Run: make stand (builds the jars first); details - README.md.
+name: task-grid-stand
+
+x-url-manager: &url-manager
+  build: ../url-manager
+  image: task-grid/url-manager:stand
+  # the heap is 75% of it (MaxRAMPercentage of the image)
+  mem_limit: 768m
+  stop_grace_period: 40s
+  # a node that does not get into the cluster in time (task-grid.node.cluster.join-timeout) exits: start it again
+  restart: on-failure
+  depends_on:
+    rabbitmq:
+      condition: service_healthy
+    scylla-init:
+      condition: service_completed_successfully
+
+# every node is a seed node; the first one listed starts the cluster
+x-url-manager-env: &url-manager-env
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: stand
+  SPRING_RABBITMQ_PASSWORD: stand
+  URL_MANAGER_RABBIT_ENABLED: "true"
+  URL_MANAGER_RABBIT_QUEUE: url-manager.fetch
+  URL_MANAGER_RABBIT_ACK: after-submit
+  BLOB_S3_ENDPOINT: http://seaweedfs:8333
+  BLOB_S3_ACCESS_KEY: any
+  BLOB_S3_SECRET_KEY: any
+  PEKKO_SEED_NODES: url-manager-1:25520,url-manager-2:25520,url-manager-3:25520
+  PEKKO_MIN_MEMBERS: "3"
+  SCYLLA_CONTACT_POINTS: scylla:9042
+
+x-fetcher: &fetcher
+  build: ../fetcher
+  image: task-grid/fetcher:stand
+  # the heap is 75% of it (MaxRAMPercentage of the image)
+  mem_limit: 512m
+
+# a pod: the runner shares the network of its fetcher and calls it on localhost; it connects to one url-manager,
+# a random one behind the alias url-manager
+x-runner: &runner
+  build: ../../../runner
+  image: task-grid/runner:stand
+  depends_on:
+    seaweedfs-init:
+      condition: service_completed_successfully
+
+x-runner-env: &runner-env
+  NODE_ADDRESS: url-manager:9090
+  HANDLER_TARGET: localhost:50051
+  HANDLER_METHOD: /crawler.fetcher.v1.Fetcher/Fetch
+  KIND: fetch
+  CAPACITY: "4"
+  BLOB_S3_ENDPOINT: seaweedfs:8333
+  BLOB_PREFIX: stand/
+  # every page goes to blob storage: the journal of the cluster keeps references only
+  INLINE_MAX: "0"
+
+services:
+  url-manager-1:
+    <<: *url-manager
+    environment:
+      <<: *url-manager-env
+      PEKKO_HOST: url-manager-1
+    ports: ["8081:8080"]
+    networks:
+      default:
+        aliases: [url-manager]
+  url-manager-2:
+    <<: *url-manager
+    environment:
+      <<: *url-manager-env
+      PEKKO_HOST: url-manager-2
+    ports: ["8082:8080"]
+    networks:
+      default:
+        aliases: [url-manager]
+  url-manager-3:
+    <<: *url-manager
+    environment:
+      <<: *url-manager-env
+      PEKKO_HOST: url-manager-3
+    ports: ["8083:8080"]
+    networks:
+      default:
+        aliases: [url-manager]
+
+  rabbitmq:
+    image: rabbitmq:4.3-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672" # management UI, stand / stand
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    volumes:
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-stand.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+
+  scylla:
+    image: scylladb/scylla:2026.3
+    command: --smp 1 --memory 512M --overprovisioned 1 --developer-mode 1
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'select now() from system.local'"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+  # keyspaces and tables of the journal and the task store (autocreate of the plugin races with the first recoveries)
+  scylla-init:
+    image: scylladb/scylla:2026.3
+    entrypoint: ["cqlsh", "scylla", "-f", "/schema.cql"]
+    volumes:
+      - ../url-manager/cql/schema.cql:/schema.cql:ro
+    depends_on:
+      scylla:
+        condition: service_healthy
+
+  fetcher-1:
+    <<: *fetcher
+  fetcher-2:
+    <<: *fetcher
+  runner-1:
+    <<: *runner
+    network_mode: service:fetcher-1
+    environment:
+      <<: *runner-env
+      WORKER_ID: fetcher-1
+  runner-2:
+    <<: *runner
+    network_mode: service:fetcher-2
+    environment:
+      <<: *runner-env
+      WORKER_ID: fetcher-2
+
+  # the pages of the runners, read back by url-manager; they expire by the lifecycle rule of the bucket (1 day)
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    command: server -s3 -dir=/data -master.volumeSizeLimitMB=64 -volume.max=0
+  seaweedfs-init:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["/bin/sh", "-c"]
+    # the bucket, then a probe write: the port is open before the S3 gateway and the volumes are ready; then the TTL
+    command:
+      - >-
+        until curl -s -o /dev/null -X PUT http://seaweedfs:8333/results
+        && curl -sf -o /dev/null -X PUT --data probe http://seaweedfs:8333/results/probe; do sleep 1; done
+        && curl -sf -o /dev/null -X PUT 'http://seaweedfs:8333/results?lifecycle'
+        --data '<LifecycleConfiguration><Rule><ID>ttl</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><Expiration><Days>1</Days></Expiration></Rule></LifecycleConfiguration>'
+    depends_on: [seaweedfs]
+
+  # the sites to crawl: any path of site-a ... site-e is a small page after 100 ms, /large - 600 KB
+  site:
+    image: wiremock/wiremock:3.13.2
+    ports: ["8090:8080"] # admin API: /__admin/requests - the journal (Host, time) shows the crawl-delay
+    volumes:
+      - ./site:/home/wiremock:ro
+    networks:
+      default:
+        aliases: [site-a, site-b, site-c, site-d, site-e]

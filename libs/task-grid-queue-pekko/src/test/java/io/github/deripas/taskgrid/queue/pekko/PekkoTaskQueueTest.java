@@ -1,5 +1,6 @@
 package io.github.deripas.taskgrid.queue.pekko;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.typesafe.config.Config;
 import com.typesafe.config.ConfigFactory;
 import io.github.deripas.taskgrid.dispatch.Dispatcher;
@@ -7,7 +8,9 @@ import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.memory.MemoryTaskStore;
+import io.github.deripas.taskgrid.queue.partition.PartitionEvent;
 import io.github.deripas.taskgrid.queue.partition.PartitionSnapshot;
+import io.github.deripas.taskgrid.queue.store.Slot;
 import io.github.deripas.taskgrid.task.Attempt;
 import io.github.deripas.taskgrid.task.AttemptResult;
 import io.github.deripas.taskgrid.task.Blob;
@@ -25,6 +28,7 @@ import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 import org.apache.pekko.actor.testkit.typed.javadsl.ActorTestKit;
 import org.apache.pekko.actor.testkit.typed.javadsl.TestProbe;
+import org.apache.pekko.actor.typed.javadsl.Adapter;
 import org.apache.pekko.cluster.sharding.ShardRegion;
 import org.apache.pekko.cluster.sharding.typed.GetShardRegionState;
 import org.apache.pekko.cluster.sharding.typed.javadsl.ClusterSharding;
@@ -34,8 +38,10 @@ import org.apache.pekko.japi.Pair;
 import org.apache.pekko.persistence.testkit.PersistenceTestKitPlugin;
 import org.apache.pekko.persistence.testkit.PersistenceTestKitSnapshotPlugin;
 import org.apache.pekko.persistence.testkit.SnapshotMeta;
+import org.apache.pekko.persistence.testkit.javadsl.PersistenceTestKit;
 import org.apache.pekko.persistence.testkit.javadsl.SnapshotTestKit;
 import org.apache.pekko.persistence.typed.PersistenceId;
+import org.apache.pekko.serialization.jackson.JacksonObjectMapperProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,6 +51,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -92,10 +99,15 @@ class PekkoTaskQueueTest {
         submit(task("a2", "a.com"));
         submit(task("b1", "b.com"));
 
-        assertEquals(Set.of("a1", "b1"), Set.of(take().task().id().value(), take().task().id().value()));
+        final Map<String, Attempt> started = new HashMap<>();
+        for (int i = 0; i < 2; i++) {
+            final Attempt attempt = take();
+            started.put(attempt.task().id().value(), attempt);
+        }
+        assertEquals(Set.of("a1", "b1"), started.keySet());
         assertTrue(ready.poll(200, TimeUnit.MILLISECONDS) == null, "a2 waits for a1");
 
-        queue.complete(AttemptResult.done(new Attempt(task("a1", "a.com"), 1), Blob.of(new byte[]{1})));
+        queue.complete(AttemptResult.done(started.get("a1"), Blob.of(new byte[]{1})));
         final long finished = System.nanoTime();
         final Attempt a2 = take();
         final long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - finished);
@@ -242,10 +254,12 @@ class PekkoTaskQueueTest {
     }
 
     /**
-     * An empty partition stays for the idle timeout - a task coming within it finds it in memory - then stops.
+     * An empty partition stays for the idle timeout - a task coming within it finds it in memory - then stops and
+     * leaves nothing behind: its journal is erased, its slots cleared. The next task of the key starts it from
+     * nothing, above the slots it used before.
      */
     @Test
-    void emptyPartitionStaysForTheIdleTimeoutThenStops() throws InterruptedException {
+    void emptyPartitionStaysForTheIdleTimeoutThenStopsAndErasesItsJournal() throws InterruptedException {
         start(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
         submit(task("a1", "a.com"));
         queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
@@ -255,27 +269,111 @@ class PekkoTaskQueueTest {
         Thread.sleep(IDLE.toMillis() / 2);
         assertTrue(entities().contains(entity), "still there within the idle timeout");
 
+        awaitStopped(entity);
+        assertEquals(List.of(), events(entity), "the events are erased");
+        assertEquals(List.of(), snapshots(entity), "the snapshots are erased");
+        assertTrue(store.isEmpty(), "the slots cleared, the requests removed");
+
+        submit(task("a2", "a.com"));
+        queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
+        assertEquals(TaskStatus.DONE, result("a2").status());
+        final PartitionEvent.Queued queued = (PartitionEvent.Queued) events(entity).getFirst();
+        assertTrue(queued.base() > 0 && queued.slot().seq() == queued.base(), "above the erased slots: " + queued);
+    }
+
+    /**
+     * An independent task is a partition of its own ({@code t:<task id>}): erased after it finished. The same payload
+     * later is a new run from attempt 1; a result of the earlier run repeated late (the worker repeats a result until
+     * it is taken) is ignored.
+     */
+    @Test
+    void lateResultOfAnEarlierRunDoesNotFinishTheNextOne() throws InterruptedException {
+        start(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
+        submit(task("t", null));
+        final AttemptResult earlier = AttemptResult.done(take(), Blob.of(new byte[]{1}));
+        queue.complete(earlier).toCompletableFuture().join();
+        result("t");
+        awaitStopped(PartitionEntity.entityId(new TaskId("t"), Map.of()));
+        results.clear();
+
+        submit(task("t", null));
+        final Attempt next = take();
+        assertEquals(1, next.number());
+        queue.complete(earlier).toCompletableFuture().join();
+        Thread.sleep(300);
+        assertNull(future("t").getNow(null), "the earlier result is ignored");
+
+        queue.complete(AttemptResult.done(next, Blob.of(new byte[]{2}))).toCompletableFuture().join();
+        assertEquals(TaskStatus.DONE, result("t").status());
+    }
+
+    /**
+     * A partition busy delivering a result holds the commands that come in its stash; above its capacity they are
+     * refused at once, not dropped.
+     */
+    @Test
+    void commandsAboveTheStashAreRefused() throws InterruptedException {
+        start(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE, "task-grid.queue.pekko.stash-capacity = 2");
+        final CompletableFuture<Void> receiver = new CompletableFuture<>();
+        queue.onResult((result, requests) -> receiver);
+        submit(task("a1", "a.com"));
+        queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
+        Thread.sleep(200);
+
+        final List<CompletableFuture<Void>> waiting = new ArrayList<>();
+        for (int i = 2; i <= 3; i++) {
+            waiting.add(queue.submit(task("a" + i, "a.com"), request("a" + i)).toCompletableFuture());
+        }
+        Thread.sleep(200);
+        final CompletionException refused = assertThrows(CompletionException.class,
+            () -> queue.submit(task("a4", "a.com"), request("a4")).toCompletableFuture().join());
+        assertInstanceOf(IllegalStateException.class, refused.getCause());
+        assertTrue(refused.getCause().getMessage().startsWith(PartitionEntity.BUSY), refused.getCause().getMessage());
+
+        receiver.complete(null);
+        waiting.forEach(CompletableFuture::join);
+    }
+
+    /**
+     * Events and snapshots of an older journal, without the fields added since, are read with their defaults.
+     */
+    @Test
+    void olderJournalIsRead() throws Exception {
+        start(new QueueSettings(3, Duration.ofMinutes(1)), DelayPolicy.NONE);
+        final ObjectMapper mapper = JacksonObjectMapperProvider.get(Adapter.toClassic(testKit.system()))
+            .getOrCreate("jackson-cbor", Optional.empty());
+        final Map<String, Object> slot = Map.of("lane", 1, "seq", 3);
+        final PartitionEvent.Started started = mapper.readValue(mapper.writeValueAsBytes(
+            Map.of("taskId", "a", "slot", slot, "attempt", 2, "deadline", 5)), PartitionEvent.Started.class);
+        assertEquals(new PartitionEvent.Started(new TaskId("a"), new Slot(1, 3), 2, 5, 0), started);
+        final PartitionEvent.Queued queued = mapper.readValue(mapper.writeValueAsBytes(
+            Map.of("taskId", "a", "slot", slot)), PartitionEvent.Queued.class);
+        assertEquals(new PartitionEvent.Queued(new TaskId("a"), new Slot(1, 3), null, 0), queued);
+        final PartitionSnapshot snapshot = mapper.readValue(mapper.writeValueAsBytes(Map.of(
+                "lanes", List.of(Map.of("head", 0, "tail", 0), Map.of("head", 3, "tail", 5)),
+                "current", Map.of("taskId", "a", "slot", slot, "attempt", 1, "running", true, "deadline", 5),
+                "resumeAt", 7)),
+            PartitionSnapshot.class);
+        assertEquals(new PartitionSnapshot(List.of(new PartitionSnapshot.Lane(0, 0, null), new PartitionSnapshot.Lane(3, 5, null)),
+            new PartitionSnapshot.Current(new TaskId("a"), new Slot(1, 3), 1, true, 5, 0), 7, null, 0), snapshot);
+    }
+
+    private void awaitStopped(String entity) throws InterruptedException {
         final long deadline = System.nanoTime() + WAIT.toNanos();
         while (entities().contains(entity)) {
             assertTrue(System.nanoTime() < deadline, "not stopped within " + WAIT);
             Thread.sleep(100);
         }
-        // the empty state is the last snapshot: the next recovery reads only it
-        final List<Pair<SnapshotMeta, Object>> snapshots = SnapshotTestKit.create(testKit.system())
-            .persistedInStorage(PersistenceId.of(PartitionEntity.TYPE_KEY.name(), entity).id());
-        final PartitionSnapshot empty = snapshotOf(snapshots);
-        assertNull(empty.current());
-        empty.lanes().forEach(lane -> assertEquals(lane.head(), lane.tail()));
-        assertTrue(store.isEmpty(), "the slots released, the requests removed");
-
-        submit(task("a2", "a.com"));
-        queue.complete(AttemptResult.done(take(), Blob.of(new byte[0])));
-        assertEquals(TaskStatus.DONE, result("a2").status());
+        Thread.sleep(200);
     }
 
-    private static PartitionSnapshot snapshotOf(List<Pair<SnapshotMeta, Object>> snapshots) {
-        assertTrue(!snapshots.isEmpty(), "no snapshot");
-        return (PartitionSnapshot) snapshots.getLast().second();
+    private List<Object> events(String entity) {
+        return PersistenceTestKit.create(testKit.system())
+            .persistedInStorage(PersistenceId.of(PartitionEntity.TYPE_KEY.name(), entity).id());
+    }
+
+    private List<Pair<SnapshotMeta, Object>> snapshots(String entity) {
+        return SnapshotTestKit.create(testKit.system()).persistedInStorage(PersistenceId.of(PartitionEntity.TYPE_KEY.name(), entity).id());
     }
 
     /**
@@ -312,7 +410,15 @@ class PekkoTaskQueueTest {
     }
 
     private void start(QueueSettings settings, DelayPolicy delay) {
-        testKit = ActorTestKit.create("queue", config());
+        start(settings, delay, "");
+    }
+
+    private void start(
+        QueueSettings settings,
+        DelayPolicy delay,
+        String overrides
+    ) {
+        testKit = ActorTestKit.create("queue", ConfigFactory.parseString(overrides).withFallback(config()));
         queue = PekkoTaskQueue.start(testKit.system(), settings, delay, store);
         queue.onReady(ready::add);
         queue.onResult((result, requests) -> {

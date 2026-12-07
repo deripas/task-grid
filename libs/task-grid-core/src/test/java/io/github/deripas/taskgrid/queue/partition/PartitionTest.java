@@ -29,6 +29,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -51,6 +52,8 @@ class PartitionTest {
     private final MemoryTaskStore store = new MemoryTaskStore();
     private final List<PartitionEvent> journal = new ArrayList<>();
     private final List<Delivered> delivered = new ArrayList<>();
+    private final List<Attempt> attempts = new ArrayList<>();
+    private final PartitionStore steps = new PartitionStore(store, KEY);
     private final Partition partition = partition(DelayPolicy.NONE);
 
     @Test
@@ -72,8 +75,8 @@ class PartitionTest {
     void commandsDoNotChangeTheState() {
         final Submission first = partition.submit(task("a"), request("a"), List.of(), T0);
         assertEquals(first, partition.submit(task("a"), request("a"), List.of(), T0));
-        assertEquals(List.of(new Queued(new TaskId("a"), new Slot(1, 0), null),
-            new Started(new TaskId("a"), new Slot(1, 0), 1, T0 + 60_000)), first.events());
+        assertEquals(List.of(new Queued(new TaskId("a"), new Slot(1, 0), null, 0),
+            new Started(new TaskId("a"), new Slot(1, 0), 1, T0 + 60_000, T0)), first.events());
         assertEquals(List.of(new StoredRequest(request("a"), new Slot(1, 0), task("a").payload().hash())), first.requests());
     }
 
@@ -105,7 +108,7 @@ class PartitionTest {
     @Test
     void failedAttemptFailsTheTaskAtOnce() {
         submit(partition, "a");
-        run(partition, partition.completed(AttemptResult.failed(new Attempt(task("a"), 1), "bad url"), T0));
+        run(partition, partition.completed(AttemptResult.failed(attempt("a", 1), "bad url"), T0));
 
         assertEquals(List.of("a#1"), started());
         assertEquals("bad url", results().getFirst().error());
@@ -336,13 +339,14 @@ class PartitionTest {
 
         final Partition restored = new Partition(KEY, new QueueSettings(1, Duration.ofSeconds(1)), DelayPolicy.NONE, PREFETCH);
         journal.forEach(restored::apply);
-        assertEquals(paused.snapshot(), restored.snapshot());
+        assertEquals(state(paused), state(restored));
         assertFalse(restored.isEmpty(), "not known before the store is read");
 
         settle(restored, T0);
         final long resume = T0 + PAUSE.toMillis();
-        assertEquals(List.of(new Started(new TaskId("c"), new Slot(0, 0), 1, resume + TIMEOUT.toMillis())), paused.tick(resume).events());
-        assertEquals(List.of(new Started(new TaskId("c"), new Slot(0, 0), 1, resume + 1_000)), restored.tick(resume).events());
+        assertEquals(List.of(new Started(new TaskId("c"), new Slot(0, 0), 1, resume + TIMEOUT.toMillis(), resume)),
+            paused.tick(resume).events());
+        assertEquals(List.of(new Started(new TaskId("c"), new Slot(0, 0), 1, resume + 1_000, resume)), restored.tick(resume).events());
     }
 
     /**
@@ -365,7 +369,9 @@ class PartitionTest {
         final Step retry = restored.tick(T0 + PAUSE.toMillis());
         assertEquals(paused.tick(T0 + PAUSE.toMillis()), retry);
         run(restored, retry);
-        assertEquals(task("a"), restored.attempt((Started) retry.events().getFirst()).task());
+        final Task handedOut = restored.attempt((Started) retry.events().getFirst()).task();
+        assertEquals(task("a").payload(), handedOut.payload());
+        assertEquals(Long.toString(T0 + PAUSE.toMillis()), handedOut.meta().get(TaskQueue.ATTEMPT_ID));
     }
 
     /**
@@ -386,6 +392,147 @@ class PartitionTest {
         assertTrue(restored.isIdle(T0 + PAUSE.toMillis()));
     }
 
+    /**
+     * The same payload after its task finished is a new run with the same task id, from attempt 1 again: a repeated
+     * result of the earlier run (the worker repeats a result until it is taken) does not finish it.
+     */
+    @Test
+    void resultOfAnEarlierRunOfTheTaskIsIgnored() {
+        submit(partition, "a");
+        final AttemptResult earlier = done("a", 1);
+        run(partition, partition.completed(earlier, T0));
+        submit(partition, "a");
+
+        assertEquals(List.of("a#1", "a#1"), started());
+        assertEquals(Step.NONE, partition.completed(earlier, T0), "the attempt id is of the earlier run");
+        run(partition, partition.completed(done("a", 1), T0));
+        assertEquals(2, results().size());
+        assertFalse(results().getLast().meta().containsKey(TaskQueue.ATTEMPT_ID), "not in the meta of the result");
+    }
+
+    @Test
+    void attemptIdsIncreaseAlsoWithinOneMillisecond() {
+        submit(partition, "a");
+        run(partition, partition.completed(retry("a", 1, "io"), T0));
+
+        assertEquals(List.of(T0, T0 + 1), attempts.stream().map(a -> Long.parseLong(a.task().meta().get(TaskQueue.ATTEMPT_ID))).toList());
+        assertEquals(Step.NONE, partition.completed(AttemptResult.done(new Attempt(task("a"), 2), Blob.of(new byte[0])), T0),
+            "a result without the attempt id is not of the attempt");
+    }
+
+    /**
+     * The write removing the slot a task moved from failed (or the node stopped before it): the row stays in the
+     * store, but the slot is not read again - also after a recovery from the journal; the next move removes it.
+     */
+    @Test
+    void slotLeftByAMoveIsNotRunAgainWhenItsRowStays() {
+        submit(partition, "a");
+        submit(partition, "b");
+        submit(partition, "c");
+        final Request urgent = Request.of(id("other", "c-first"));
+        final Submission move = partition.submit(first("c"), urgent, written("c"), T0);
+        join(steps.prepare(new TaskId("c"), move));
+        apply(partition, move.events());
+        partition.added(move.put());
+        store.putRequests(KEY, new TaskId("c"), move.requests());
+        // the slot it left is not removed
+
+        final Partition restored = new Partition(KEY, SETTINGS, DelayPolicy.NONE, PREFETCH);
+        journal.forEach(restored::apply);
+        assertEquals(state(partition), state(restored));
+        settle(restored, T0);
+        for (String id : List.of("a", "c", "b")) {
+            run(restored, restored.completed(done(id, 1), T0));
+        }
+        assertEquals(List.of("a#1", "c#1", "b#1"), started());
+        assertTrue(restored.isIdle(T0));
+
+        submit(restored, "d");
+        submit(restored, "e");
+        final Submission next = restored.submit(first("e"), Request.of(id("other", "e-first")), written("e"), T0);
+        assertEquals(new Slot(1, 2), next.previous(), "the next move removes the row first");
+    }
+
+    /**
+     * A release the store failed is asked again; one release of a lane at a time.
+     */
+    @Test
+    void failedReleaseIsAskedAgain() {
+        final Partition target = partition(DelayPolicy.NONE);
+        submit(target, "a");
+        final List<Release> releases = new ArrayList<>();
+        final Step step = target.completed(done("a", 1), T0);
+        apply(target, step.events());
+        releases.addAll(target.release());
+        assertEquals(List.of(new Release(1, 0, 1)), releases);
+        assertEquals(List.of(), target.release(), "in progress");
+
+        target.notReleased(releases.getFirst());
+        assertEquals(releases, target.release(), "asked again");
+        target.released(releases.getFirst());
+        assertEquals(List.of(), target.release());
+        assertEquals(1L, target.snapshot().lanes().get(1).released());
+    }
+
+    /**
+     * A snapshot keeps how far the slots are released: a recovery does not forget a release that is not done.
+     */
+    @Test
+    void snapshotKeepsTheReleasedSlots() {
+        submit(partition, "a");
+        final Step step = partition.completed(done("a", 1), T0);
+        apply(partition, step.events());
+        final Release release = partition.release().getFirst();
+        partition.notReleased(release);
+
+        final Partition restored = Partition.restore(KEY, SETTINGS, DelayPolicy.NONE, PREFETCH, partition.snapshot());
+        assertEquals(List.of(release), restored.release());
+    }
+
+    /**
+     * An empty partition clears every slot it used, also those a release deferred.
+     */
+    @Test
+    void emptyPartitionClearsItsSlots() {
+        submit(partition, "a");
+        assertEquals(List.of(), partition.clear(), "not empty");
+        run(partition, partition.completed(done("a", 1), T0));
+
+        assertEquals(List.of(new Release(1, 1, 1)), partition.clear());
+    }
+
+    /**
+     * A partition whose journal was erased starts above the slots it used before; its first event records that, so a
+     * replay of the new journal gives the same state.
+     */
+    @Test
+    void erasedPartitionStartsItsSlotsAtTheBase() {
+        assertTrue(partition.isPristine());
+        partition.base(100);
+        submit(partition, "a");
+        submit(partition, first("b"), request("b"));
+
+        assertEquals(new Queued(new TaskId("a"), new Slot(1, 100), null, 100), journal.getFirst());
+        assertEquals(new Queued(new TaskId("b"), new Slot(0, 100), null, 0), journal.get(2));
+        final Partition replayed = new Partition(KEY, SETTINGS, DelayPolicy.NONE, PREFETCH);
+        journal.forEach(replayed::apply);
+        assertEquals(partition.snapshot(), replayed.snapshot());
+
+        replayed.base(500);
+        assertEquals(partition.snapshot(), replayed.snapshot(), "a partition with history is not based again");
+    }
+
+    @Test
+    void partitionIdIsOfTheKeyOrOfTheTask() {
+        final PartitionKey byKey = Partition.idOf(new TaskId("a"), Map.of(TaskQueue.PARTITION_KEY, "a.com"));
+        final PartitionKey byTask = Partition.idOf(new TaskId("a"), Map.of());
+
+        assertEquals(new PartitionKey("k:a.com"), byKey);
+        assertEquals(new PartitionKey("a.com"), Partition.keyOf(byKey));
+        assertEquals(new PartitionKey("t:a"), byTask);
+        assertNull(Partition.keyOf(byTask));
+    }
+
     private Partition partition(DelayPolicy delay) {
         return new Partition(KEY, SETTINGS, delay, PREFETCH);
     }
@@ -403,7 +550,7 @@ class PartitionTest {
     }
 
     /**
-     * Carries out the submission in the order of {@link Submission}.
+     * Carries out the submission as an engine does, through {@link PartitionStore}.
      */
     private void submit(
         Partition target,
@@ -411,32 +558,27 @@ class PartitionTest {
         Request request,
         long now
     ) {
-        final Submission submission = target.submit(task, request, written(task.id().value()), now);
-        store.removeRequests(KEY, task.id(), submission.stale());
-        if (submission.put() != null) {
-            store.put(KEY, submission.put().slot(), submission.put().task());
-        }
+        final Submission submission = target.submit(task, request, join(steps.requests(task.id())), now);
+        join(steps.prepare(task.id(), submission));
         apply(target, submission.events());
         if (submission.put() != null) {
             target.added(submission.put());
         }
-        store.putRequests(KEY, task.id(), submission.requests());
-        if (submission.moved() != null) {
-            store.remove(KEY, submission.moved());
-        }
+        handOut(target, submission.events());
+        join(steps.commit(task.id(), submission));
         settle(target, now);
     }
 
     private void run(Partition target, Step step) {
-        if (step.finished() != null) {
-            final TaskId taskId = step.finished().result().taskId();
-            final List<StoredRequest> requests = written(taskId.value()).stream()
-                .filter(request -> request.slot().equals(step.finished().slot()))
-                .toList();
-            delivered.add(new Delivered(step.finished().result(), requests.stream().map(StoredRequest::request).toList()));
-            store.removeRequests(KEY, taskId, requests.stream().map(request -> request.request().id()).toList());
-        }
+        final List<StoredRequest> recipients = step.finished() == null
+            ? List.of()
+            : join(steps.recipients(step.finished()));
         apply(target, step.events());
+        if (step.finished() != null) {
+            delivered.add(new Delivered(step.finished().result(), recipients.stream().map(StoredRequest::request).toList()));
+            join(steps.delivered(step.finished().result().taskId(), recipients));
+        }
+        handOut(target, step.events());
         settle(target, T0);
     }
 
@@ -445,10 +587,32 @@ class PartitionTest {
      */
     private void settle(Partition target, long now) {
         for (Read read = target.need(); read != null; read = target.need()) {
-            target.loaded(read, store.read(KEY, read.lane(), read.from(), read.to(), read.limit()).toCompletableFuture().join());
+            target.loaded(read, join(steps.read(read)));
             run(target, target.tick(now));
         }
-        target.release().forEach(release -> store.release(KEY, release.lane(), release.from(), release.to()));
+        for (Release release : target.release()) {
+            join(steps.release(release));
+            target.released(release);
+        }
+    }
+
+    private void handOut(Partition target, List<PartitionEvent> events) {
+        for (PartitionEvent event : events) {
+            if (event instanceof Started started) {
+                attempts.add(target.attempt(started));
+            }
+        }
+    }
+
+    /**
+     * The snapshot without the released slots: those are of the store, not of the journal.
+     */
+    private static PartitionSnapshot state(Partition target) {
+        final PartitionSnapshot snapshot = target.snapshot();
+        final List<PartitionSnapshot.Lane> lanes = snapshot.lanes().stream()
+            .map(lane -> new PartitionSnapshot.Lane(lane.head(), lane.tail(), null))
+            .toList();
+        return new PartitionSnapshot(lanes, snapshot.current(), snapshot.resumeAt(), snapshot.moved(), snapshot.lastAttemptId());
     }
 
     private void apply(Partition target, List<PartitionEvent> events) {
@@ -457,7 +621,7 @@ class PartitionTest {
     }
 
     private List<StoredRequest> written(String taskId) {
-        return store.requests(KEY, new TaskId(taskId)).toCompletableFuture().join();
+        return join(store.requests(KEY, new TaskId(taskId)));
     }
 
     private List<String> started() {
@@ -471,12 +635,28 @@ class PartitionTest {
         return delivered.stream().map(Delivered::result).toList();
     }
 
-    private static AttemptResult done(String id, int number) {
-        return AttemptResult.done(new Attempt(task(id), number), Blob.of(new byte[0]));
+    private AttemptResult done(String id, int number) {
+        return AttemptResult.done(attempt(id, number), Blob.of(new byte[0]));
     }
 
-    private static AttemptResult retry(String id, int number, String error) {
-        return AttemptResult.retry(new Attempt(task(id), number), error);
+    private AttemptResult retry(String id, int number, String error) {
+        return AttemptResult.retry(attempt(id, number), error);
+    }
+
+    /**
+     * The last attempt handed out with the number, with its meta (the attempt id); never handed out - one without.
+     */
+    private Attempt attempt(String id, int number) {
+        for (Attempt handed : attempts.reversed()) {
+            if (handed.task().id().value().equals(id) && handed.number() == number) {
+                return handed;
+            }
+        }
+        return new Attempt(task(id), number);
+    }
+
+    private static <T> T join(CompletionStage<T> stage) {
+        return stage.toCompletableFuture().join();
     }
 
     private static Task task(String id) {

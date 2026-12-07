@@ -2,7 +2,6 @@ package io.github.deripas.taskgrid.gateway;
 
 import io.github.deripas.taskgrid.mailbox.Box;
 import io.github.deripas.taskgrid.mailbox.Mailbox;
-import io.github.deripas.taskgrid.mailbox.MailboxSink;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.queue.TaskQueue;
@@ -45,7 +44,10 @@ public final class Gateway {
      * Clients waiting on this node: subscribed to their boxes.
      */
     private final Set<ClientId> subscribed = ConcurrentHashMap.newKeySet();
-    private final Map<RequestId, CompletableFuture<TaskResult>> waiters = new ConcurrentHashMap<>();
+    /**
+     * Requests waited for on this node by at least one call.
+     */
+    private final Map<RequestId, Waiter> waiters = new ConcurrentHashMap<>();
 
     /**
      * @param node this node among the nodes: the consumer of the boxes of the requests waited for here
@@ -90,18 +92,27 @@ public final class Gateway {
         Duration timeout
     ) {
         final RequestId request = new RequestId(client, node, id);
-        final CompletableFuture<TaskResult> waiter = waiters.computeIfAbsent(request, r -> {
-            final CompletableFuture<TaskResult> created = new CompletableFuture<>();
-            created.whenComplete((result, error) -> waiters.remove(r, created));
-            return created;
+        final Waiter waiter = waiters.compute(request, (r, known) -> {
+            final Waiter joined = known == null
+                ? new Waiter()
+                : known;
+            joined.calls++;
+            return joined;
         });
-        subscribe(client);
-        return submit(request, task).thenCompose(submission -> switch (submission) {
-            case Submission.Busy ignored -> CompletableFuture.completedFuture(new Call.Busy());
-            case Submission.Rejected rejected -> CompletableFuture.completedFuture(new Call.Rejected(rejected.reason()));
-            case Submission.Accepted ignored -> waiter.<Call>thenApply(Call.Done::new)
-                .completeOnTimeout(new Call.TimedOut(), timeout.toMillis(), TimeUnit.MILLISECONDS);
-        });
+        final CompletableFuture<Call> call;
+        try {
+            subscribe(client);
+            call = submit(request, task).toCompletableFuture().thenCompose(submission -> switch (submission) {
+                case Submission.Busy ignored -> CompletableFuture.completedFuture(new Call.Busy());
+                case Submission.Rejected rejected -> CompletableFuture.completedFuture(new Call.Rejected(rejected.reason()));
+                case Submission.Accepted ignored -> waiter.result.<Call>thenApply(Call.Done::new)
+                    .completeOnTimeout(new Call.TimedOut(), timeout.toMillis(), TimeUnit.MILLISECONDS);
+            });
+        } catch (RuntimeException e) {
+            leave(request, waiter);
+            throw e;
+        }
+        return call.whenComplete((result, error) -> leave(request, waiter));
     }
 
     /**
@@ -118,6 +129,23 @@ public final class Gateway {
 
     public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
         return mailbox.ack(box, ids);
+    }
+
+    /**
+     * Requests waited for on this node now.
+     */
+    int waiting() {
+        return waiters.size();
+    }
+
+    /**
+     * A call stopped waiting, whatever its outcome: the last one forgets the request. Its result, if it comes later,
+     * is still taken from the box and acknowledged.
+     */
+    private void leave(RequestId request, Waiter waiter) {
+        waiters.computeIfPresent(request, (r, known) -> known != waiter || --known.calls > 0
+            ? known
+            : null);
     }
 
     private void subscribe(ClientId client) {
@@ -151,7 +179,8 @@ public final class Gateway {
 
     /**
      * Replies of a box of this node: each goes to its waiting request and is acknowledged at once, so the prefetch of
-     * the subscription is unlimited; a reply nobody waits for any more (timed out) is dropped. The subscription ended - the next call of the client subscribes again.
+     * the subscription is unlimited; a reply nobody waits for any more (timed out) is dropped. The subscription
+     * ended - the next call of the client subscribes again.
      */
     private final class Waiting implements Flow.Subscriber<Reply> {
         private final Box box;
@@ -167,9 +196,9 @@ public final class Gateway {
 
         @Override
         public void onNext(Reply reply) {
-            final CompletableFuture<TaskResult> waiter = waiters.get(box.request(reply.id()));
+            final Waiter waiter = waiters.get(box.request(reply.id()));
             if (waiter != null) {
-                waiter.complete(reply.result());
+                waiter.result.complete(reply.result());
             }
             mailbox.ack(box, List.of(reply.id()));
         }
@@ -184,5 +213,14 @@ public final class Gateway {
         public void onComplete() {
             subscribed.remove(box.client());
         }
+    }
+
+    /**
+     * The result of a request and the calls waiting for it; {@code calls} is changed only within {@code compute} of
+     * {@link #waiters}.
+     */
+    private static final class Waiter {
+        private final CompletableFuture<TaskResult> result = new CompletableFuture<>();
+        private int calls;
     }
 }

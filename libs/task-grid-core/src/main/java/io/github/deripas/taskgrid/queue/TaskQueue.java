@@ -22,6 +22,15 @@ public interface TaskQueue {
     String ATTEMPTS = "attempts";
 
     /**
+     * Attempt meta, set by the queue: the identity of the attempt in its partition, unique also across the runs of
+     * the same task (a task id is the hash of its payload: a payload submitted again after its task finished is
+     * the same id, numbered from attempt 1 again). A worker returns the meta of the attempt with its result
+     * ({@link AttemptResult#meta}); a result whose attempt id is not of the attempt in progress is ignored. Not in the
+     * meta of a final result.
+     */
+    String ATTEMPT_ID = "attempt-id";
+
+    /**
      * Task meta: tasks with the same value run one at a time, in order, with a {@link DelayPolicy pause} between
      * attempts - one partition of the queue (for crawling - a host: politeness, crawl-delay). Absent - the task is
      * independent. Where the attempts run is {@link io.github.deripas.taskgrid.worker.Worker#AFFINITY_KEY}.

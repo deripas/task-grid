@@ -36,18 +36,27 @@ model {
     core -[port]-> mailbox-pekko 'reserve, put, subscribe, ack' {
       technology 'Mailbox'
     }
-    core -[port]-> worker-remote 'attempts ready to run' {
+    core -[port]-> worker-pekko 'attempts ready to run' {
       technology 'Worker'
     }
-    worker-remote -> core 'results of attempts' {
+    worker-pekko -> core 'results of attempts' {
       technology 'TaskQueue.complete'
+    }
+    worker-remote -[port]-> worker-pekko 'sessions and results of the runners' {
+      technology 'Runners'
+    }
+    worker-pekko -> worker-remote 'the pool of a kind' {
+      technology 'Allocator'
     }
     queue-pekko -[port]-> store-cql 'waiting tasks and their requests' {
       technology 'TaskStore'
     }
     queue-pekko -> pekko-core 'serialization'
     mailbox-pekko -> pekko-core 'serialization'
+    worker-pekko -> pekko-core 'serialization'
 
-    pool-metrics -> worker-remote 'load by kind'
+    pool-metrics -> worker-pekko 'load by kind' {
+      technology 'PoolLoad'
+    }
   }
 }

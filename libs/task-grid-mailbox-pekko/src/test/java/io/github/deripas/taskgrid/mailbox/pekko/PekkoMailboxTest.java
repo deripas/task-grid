@@ -15,7 +15,11 @@ import io.github.deripas.taskgrid.task.TaskId;
 import io.github.deripas.taskgrid.task.TaskResult;
 import io.github.deripas.taskgrid.task.TaskStatus;
 import org.apache.pekko.actor.testkit.typed.javadsl.ActorTestKit;
+import org.apache.pekko.actor.testkit.typed.javadsl.TestProbe;
+import org.apache.pekko.cluster.sharding.ShardRegion;
+import org.apache.pekko.cluster.sharding.typed.GetShardRegionState;
 import org.apache.pekko.cluster.sharding.typed.javadsl.ClusterSharding;
+import org.apache.pekko.cluster.sharding.typed.javadsl.EntityRef;
 import org.apache.pekko.cluster.typed.Cluster;
 import org.apache.pekko.cluster.typed.Join;
 import org.apache.pekko.persistence.testkit.PersistenceTestKitPlugin;
@@ -36,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The mailbox on a one-node cluster with the journal and snapshots in memory. Every message, event and snapshot goes
@@ -147,6 +152,52 @@ class PekkoMailboxTest {
         assertEquals(Reservation.PENDING, reserve("b"));
         put("b");
         assertEquals("b", recorder.take().id().value());
+    }
+
+    /**
+     * A subscribe repeated within an epoch changes nothing; one of a newer epoch starts over: what the subscriber held
+     * is sent again within its new demand.
+     */
+    @Test
+    void boxIgnoresARepeatedSubscribe() {
+        start(new MailboxSettings(10, Duration.ofMinutes(1)));
+        put("a");
+        put("b");
+        final TestProbe<BoxSubscriber.Message> probe = testKit.createTestProbe();
+        final EntityRef<BoxEntity.Command> entity = ClusterSharding.get(testKit.system()).entityRefFor(BoxEntity.TYPE_KEY, BOX.key());
+
+        entity.tell(new BoxEntity.Subscribe(probe.ref(), 1, 1, 10));
+        assertEquals("a", probe.expectMessageClass(BoxSubscriber.Deliver.class).reply().id().value());
+        entity.tell(new BoxEntity.Subscribe(probe.ref(), 1, 1, 10));
+        probe.expectNoMessage(Duration.ofMillis(300));
+
+        entity.tell(new BoxEntity.Subscribe(probe.ref(), 2, 1, 10));
+        final BoxSubscriber.Deliver again = probe.expectMessageClass(BoxSubscriber.Deliver.class);
+        assertEquals("a", again.reply().id().value());
+        assertEquals(2, again.epoch());
+        probe.expectNoMessage(Duration.ofMillis(300));
+    }
+
+    /**
+     * A result that reaches the box after it asked to passivate is not left without its expiry: the box starts again.
+     */
+    @Test
+    void resultPutWhilePassivatingKeepsTheBoxRunning() {
+        start(new MailboxSettings(10, Duration.ofMinutes(1)));
+        reserve("a");
+        mailbox.release(BOX.request(new ClientTaskId("a"))).toCompletableFuture().join();
+        final EntityRef<BoxEntity.Command> entity = ClusterSharding.get(testKit.system()).entityRefFor(BoxEntity.TYPE_KEY, BOX.key());
+
+        entity.tell(new BoxEntity.Idle());
+        put("b");
+
+        testKit.createTestProbe().expectNoMessage(Duration.ofSeconds(1));
+
+        final TestProbe<ShardRegion.CurrentShardRegionState> probe = testKit.createTestProbe();
+        ClusterSharding.get(testKit.system()).shardState().tell(new GetShardRegionState(BoxEntity.TYPE_KEY, probe.ref()));
+        final ShardRegion.CurrentShardRegionState state = probe.expectMessageClass(ShardRegion.CurrentShardRegionState.class);
+        assertTrue(state.getShards().stream().anyMatch(shard -> shard.getEntityIds().contains(BOX.key())),
+            "the box with a result runs after the stop");
     }
 
     @Test

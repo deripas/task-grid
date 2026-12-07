@@ -16,9 +16,11 @@ import io.github.deripas.taskgrid.task.Task;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.TimeUnit;
 
 import static io.github.deripas.taskgrid.gateway.amqp.Fakes.word;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AckAfterSubmitTest {
     private final Node node = new Node();
     private final FakeReplies replies = new FakeReplies();
-    private final AckAfterSubmit requests = new AckAfterSubmit(node.queue, node.codec, replies, node.executor);
+    private final AckAfterSubmit requests = new AckAfterSubmit(node.queue, node.codec, replies, node.executor, Fakes.backoff());
 
     AckAfterSubmitTest() {
         node.queue.onResult(requests);
@@ -67,13 +69,40 @@ class AckAfterSubmitTest {
         assertEquals(1, node.calls.get());
     }
 
+    /**
+     * The same body sent again by the client under a new correlation id (its retry) is another request: it gets its
+     * own reply; the same message delivered again by the broker is the same request.
+     */
     @Test
-    void requestTheQueueDoesNotTakeGoesBack() throws Exception {
-        final FakeDelivery delivery = new FakeDelivery("client.replies", "c-1");
-        final AckAfterSubmit failing = new AckAfterSubmit(new FailingQueue(), node.codec, replies, node.executor);
-        failing.handle(word("page"), delivery);
+    void retryUnderANewCorrelationIdGetsItsOwnReply() throws Exception {
+        requests.handle(word("hold"), new FakeDelivery("client.replies", "c-1"));
+        requests.handle(word("hold"), new FakeDelivery("client.replies", "c-1"));
+        requests.handle(word("hold"), new FakeDelivery("client.replies", "c-2"));
+        Thread.sleep(200);
+        node.release.countDown();
 
-        assertTrue(delivery.requeued());
+        assertEquals(Set.of("c-1:done:hold", "c-2:done:hold"), Set.of(replies.next().body(), replies.next().body()));
+        assertNull(replies.none(), "the message delivered again is not replied twice");
+        assertEquals(1, node.calls.get());
+    }
+
+    /**
+     * The queue does not take requests (the store is down): each goes back to the broker after a delay that grows
+     * with the failures in a row - not at once, which would make a redelivery loop.
+     */
+    @Test
+    void requestTheQueueDoesNotTakeGoesBackAfterABackoff() throws Exception {
+        final AckAfterSubmit failing = new AckAfterSubmit(new FailingQueue(), node.codec, replies, node.executor,
+            new Backoff(Duration.ofMillis(200), Duration.ofMillis(300)));
+
+        for (long expected : new long[]{200, 300, 300}) {
+            final FakeDelivery delivery = new FakeDelivery("client.replies", "c-1");
+            final long start = System.nanoTime();
+            failing.handle(word("page"), delivery);
+            assertTrue(delivery.requeued());
+            final long waited = TimeUnit.NANOSECONDS.toMillis(delivery.requeuedAt - start);
+            assertTrue(waited >= expected, "requeued after " + waited + " ms, expected " + expected);
+        }
     }
 
     @Test

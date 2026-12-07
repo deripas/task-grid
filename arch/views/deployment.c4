@@ -2,7 +2,7 @@ views {
 
   deployment view stand {
     title 'Crawler / Stand'
-    description 'The docker compose stand in its cluster profile.'
+    description 'The docker compose stand.'
 
     include stand.**
     autoLayout LeftRight

@@ -23,9 +23,11 @@ import java.util.concurrent.Executor;
 
 /**
  * {@link Ack#AFTER_SUBMIT}: the request is acknowledged as soon as its task is queued. The reply address is the request
- * itself - client {@value #CLIENT}, consumer - the reply_to queue, id - the hash of the message - with the correlation
- * id in its tags; the reply is published by the result callback of the queue on the node where the task finished, any
- * node of the cluster. Register it on the queue ({@link TaskQueue#onResult}) before the node takes tasks.
+ * itself - client {@value #CLIENT}, consumer - the reply_to queue, id - of the message ({@link #requestId}) - with the
+ * correlation id in its tags; the reply is published by the result callback of the queue on the node where the task
+ * finished, any node of the cluster. Register it on the queue ({@link TaskQueue#onResult}) before the node takes tasks.
+ * A request the queue does not take now (the store is down, the partition is busy) goes back to the broker after a
+ * backoff.
  */
 @Slf4j
 final class AckAfterSubmit extends Requests implements ResultCallback {
@@ -36,17 +38,16 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
     static final String CORRELATION_ID = "correlation-id";
 
     private final TaskQueue queue;
-    private final Executor executor;
 
     AckAfterSubmit(
         TaskQueue queue,
         TaskCodec codec,
         ReplyPublisher replies,
-        Executor executor
+        Executor executor,
+        Backoff backoff
     ) {
-        super(codec, replies);
+        super(codec, replies, executor, backoff);
         this.queue = queue;
-        this.executor = executor;
     }
 
     @Override
@@ -90,19 +91,30 @@ final class AckAfterSubmit extends Requests implements ResultCallback {
             ? Map.of()
             : Map.of(CORRELATION_ID, delivery.correlationId());
         try {
-            final RequestId request = new RequestId(CLIENT, new ConsumerId(delivery.replyTo()), id);
+            final RequestId request = new RequestId(CLIENT, new ConsumerId(delivery.replyTo()), requestId(id, delivery));
             queue.submit(task, new Request(request, tags)).toCompletableFuture().join();
-            delivery.ack();
+            acknowledge(delivery);
         } catch (CompletionException e) {
             if (e.getCause() instanceof IllegalArgumentException refused) {
                 send(delivery, codec.refusal(replyId(delivery, id), TaskCodec.Refusal.INVALID, refused.getMessage()));
                 return;
             }
-            log.warn("Request not queued, goes back to the queue: correlation_id={} error={}", delivery.correlationId(), e.toString());
-            delivery.requeue();
+            requeue(delivery, "Request not queued", e.getCause() == null ? e : e.getCause());
         } catch (RuntimeException e) {
-            log.warn("Request not queued, goes back to the queue: correlation_id={} error={}", delivery.correlationId(), e.toString());
-            delivery.requeue();
+            requeue(delivery, "Request not queued", e);
         }
+    }
+
+    /**
+     * The id of the request: the hash of its body and its correlation id. A message delivered again (the same
+     * correlation id) is the same request and changes nothing; the same body sent again by the client under a new
+     * correlation id is another request - it joins the task if it is still queued and gets its own reply.
+     *
+     * @param hash of the body
+     */
+    static ClientTaskId requestId(ClientTaskId hash, Delivery delivery) {
+        return delivery.correlationId() == null
+            ? hash
+            : new ClientTaskId(hash.value() + "/" + delivery.correlationId());
     }
 }

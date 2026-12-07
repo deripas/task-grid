@@ -4,6 +4,7 @@ import com.typesafe.config.Config;
 import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
 import io.github.deripas.taskgrid.queue.ReadyCallback;
+import io.github.deripas.taskgrid.queue.Receivers;
 import io.github.deripas.taskgrid.queue.ResultCallback;
 import io.github.deripas.taskgrid.queue.TaskQueue;
 import io.github.deripas.taskgrid.queue.store.TaskStore;
@@ -63,7 +64,7 @@ public final class PekkoTaskQueue implements TaskQueue {
         final Receivers receivers = new Receivers();
         final PartitionEntity.Settings entity = new PartitionEntity.Settings(settings, delay, store, config.getInt("prefetch"),
             config.getDuration("redeliver-after"), config.getDuration("delivery-timeout"), config.getInt("snapshot-every"),
-            config.getDuration("idle-timeout"));
+            config.getDuration("idle-timeout"), config.getInt("stash-capacity"));
         final ClusterSharding sharding = ClusterSharding.get(system);
         sharding.init(Entity.of(PartitionEntity.TYPE_KEY, context ->
                 PartitionEntity.create(context.getEntityId(), context.getShard(), entity, receivers))
@@ -75,8 +76,9 @@ public final class PekkoTaskQueue implements TaskQueue {
     }
 
     /**
-     * An id of a task still in its partition with another payload, a request there with another task fail with
-     * {@link IllegalArgumentException}.
+     * An id of a task still in its partition with another payload, an unknown priority fail with
+     * {@link IllegalArgumentException}; a failure of the store, a partition with no room for the request now (a bulk
+     * of one key: repeat it later) - with {@link IllegalStateException}.
      */
     @Override
     public CompletionStage<Void> submit(Task task, Request request) {

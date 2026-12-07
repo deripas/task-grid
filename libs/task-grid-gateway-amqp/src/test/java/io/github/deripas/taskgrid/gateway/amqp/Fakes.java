@@ -3,9 +3,9 @@ package io.github.deripas.taskgrid.gateway.amqp;
 import io.github.deripas.taskgrid.dispatch.Dispatcher;
 import io.github.deripas.taskgrid.gateway.Gateway;
 import io.github.deripas.taskgrid.gateway.InvalidPayloadException;
+import io.github.deripas.taskgrid.gateway.MailboxSink;
 import io.github.deripas.taskgrid.gateway.TaskCodec;
 import io.github.deripas.taskgrid.mailbox.MailboxSettings;
-import io.github.deripas.taskgrid.mailbox.MailboxSink;
 import io.github.deripas.taskgrid.mailbox.memory.MemoryMailbox;
 import io.github.deripas.taskgrid.queue.DelayPolicy;
 import io.github.deripas.taskgrid.queue.QueueSettings;
@@ -19,6 +19,7 @@ import io.github.deripas.taskgrid.worker.Kind;
 import io.github.deripas.taskgrid.worker.Worker;
 import io.github.deripas.taskgrid.worker.local.LocalWorker;
 import io.github.deripas.taskgrid.worker.local.RetryableException;
+import lombok.experimental.UtilityClass;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
@@ -42,10 +43,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * {@code <id>:<REFUSAL>}; the word {@code down} fails, {@code hold} waits for {@link Node#release}, an empty one is
  * refused.
  */
-final class Fakes {
+@UtilityClass
+class Fakes {
     static final long WAIT_S = 5;
 
-    private Fakes() {
+    static Backoff backoff() {
+        return new Backoff(Duration.ofMillis(10), Duration.ofMillis(50));
     }
 
     static byte[] word(String word) {
@@ -117,6 +120,7 @@ final class Fakes {
     static final class FakeDelivery implements Delivery {
         final CountDownLatch acked = new CountDownLatch(1);
         final CountDownLatch requeued = new CountDownLatch(1);
+        volatile long requeuedAt;
         private final String replyTo;
         private final String correlationId;
 
@@ -142,6 +146,7 @@ final class Fakes {
 
         @Override
         public void requeue() {
+            requeuedAt = System.nanoTime();
             requeued.countDown();
         }
 

@@ -18,7 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AckAfterReplyTest {
     private final Node node = new Node();
     private final FakeReplies replies = new FakeReplies();
-    private final AckAfterReply requests = new AckAfterReply(node.gateway, node.codec, replies, node.executor, Duration.ofSeconds(2));
+    private final AckAfterReply requests = new AckAfterReply(node.gateway, node.codec, replies, node.executor, Fakes.backoff(),
+        Duration.ofSeconds(2));
 
     @AfterEach
     void stop() {

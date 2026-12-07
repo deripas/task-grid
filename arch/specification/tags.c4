@@ -11,7 +11,4 @@ specification {
   tag application {
     color #0EA5E9
   }
-
-  // On only in the cluster mode of url-manager (queue: cluster).
-  tag cluster-mode
 }

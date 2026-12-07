@@ -6,12 +6,12 @@ import io.github.deripas.taskgrid.mailbox.MailboxSettings;
 import io.github.deripas.taskgrid.mailbox.Reply;
 import io.github.deripas.taskgrid.mailbox.Reservation;
 import io.github.deripas.taskgrid.mailbox.TooManySubscriptionsException;
+import io.github.deripas.taskgrid.mailbox.box.BoxState;
 import io.github.deripas.taskgrid.task.ClientTaskId;
 import io.github.deripas.taskgrid.task.RequestId;
 import io.github.deripas.taskgrid.task.TaskResult;
 
 import java.time.Clock;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -29,8 +29,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Mailboxes of a single node, in memory: a consumer reaches its box only on this node, and the boxes are lost when
- * the process stops. Expired requests are evicted on the next call, without a background thread; an empty box without
- * a subscription is forgotten.
+ * the process stops. Each box is a {@link BoxState}, its changes applied at once. Expired requests are evicted on the
+ * next call, without a background thread; an empty box without a subscription is forgotten.
  * <p>
  * Results are handed to the subscriptions under the lock, into a queue of each; signals of a subscription come out of
  * the lock from the thread that caused them (a put, an ack, a request, the end of another subscription), one at a time.
@@ -39,11 +39,11 @@ public final class MemoryMailbox implements Mailbox {
     private final Object lock = new Object();
     private final MailboxSettings settings;
     private final Clock clock;
-    private final Map<Box, BoxState> boxes = new HashMap<>();
+    private final Map<Box, BoxState<Subscription>> boxes = new HashMap<>();
     /**
-     * Requests of all boxes in the order of their last change, which is also the order of expiry.
+     * Expiries of the requests of all boxes in the order of their last change, which is also the order of expiry.
      */
-    private final LinkedHashMap<RequestId, Entry> entries = new LinkedHashMap<>();
+    private final LinkedHashMap<RequestId, Long> expiries = new LinkedHashMap<>();
 
     public MemoryMailbox(MailboxSettings settings, Clock clock) {
         this.settings = settings;
@@ -56,19 +56,15 @@ public final class MemoryMailbox implements Mailbox {
         final Set<Subscription> touched = new LinkedHashSet<>();
         final Reservation reservation;
         synchronized (lock) {
-            final Instant now = clock.instant();
+            final long now = clock.millis();
             evictExpired(now, touched);
-            final BoxState state = boxes.get(box);
-            final Entry entry = state == null ? null : state.entries.get(request.id());
-            if (entry != null) {
-                reservation = entry.result() == null ? Reservation.PENDING : Reservation.DONE;
-            } else if (state != null && state.entries.size() >= settings.limit()) {
-                reservation = Reservation.FULL;
-            } else {
-                reservation = Reservation.NEW;
-            }
+            final BoxState<Subscription> state = boxes.get(box);
+            reservation = state == null
+                ? Reservation.NEW
+                : state.reserve(request.id(), now);
             if (reservation == Reservation.NEW || reservation == Reservation.PENDING) {
-                change(box, request.id(), new Entry(null, now.plus(settings.ttl())));
+                final long expiresAt = expiry(request, now);
+                boxes.computeIfAbsent(box, b -> new BoxState<>(settings)).reserved(request.id(), expiresAt);
             }
         }
         drainAll(touched);
@@ -80,13 +76,12 @@ public final class MemoryMailbox implements Mailbox {
         final Box box = Box.of(request);
         final Set<Subscription> touched = new LinkedHashSet<>();
         synchronized (lock) {
-            evictExpired(clock.instant(), touched);
-            final BoxState state = boxes.get(box);
-            if (state != null) {
-                final Entry entry = state.entries.get(request.id());
-                if (entry != null && entry.result() == null) {
-                    remove(box, state, request.id());
-                }
+            evictExpired(clock.millis(), touched);
+            final BoxState<Subscription> state = boxes.get(box);
+            if (state != null && state.releasable(request.id())) {
+                state.released(request.id());
+                expiries.remove(request);
+                forgetIfIdle(box, state);
             }
         }
         drainAll(touched);
@@ -98,9 +93,11 @@ public final class MemoryMailbox implements Mailbox {
         final Box box = Box.of(request);
         final Set<Subscription> touched = new LinkedHashSet<>();
         synchronized (lock) {
-            final Instant now = clock.instant();
+            final long now = clock.millis();
             evictExpired(now, touched);
-            dispatch(change(box, request.id(), new Entry(result, now.plus(settings.ttl()))), touched);
+            final BoxState<Subscription> state = boxes.computeIfAbsent(box, b -> new BoxState<>(settings));
+            state.stored(request.id(), result, expiry(request, now));
+            deliver(state, now, touched);
         }
         drainAll(touched);
         return CompletableFuture.completedFuture(null);
@@ -115,16 +112,14 @@ public final class MemoryMailbox implements Mailbox {
         if (prefetch < 1) {
             throw new IllegalArgumentException("prefetch must be >= 1: " + prefetch);
         }
-        final Subscription subscription = new Subscription(box, prefetch, subscriber);
+        final Subscription subscription = new Subscription(box, subscriber);
         final Set<Subscription> touched = new LinkedHashSet<>();
         synchronized (lock) {
-            evictExpired(clock.instant(), touched);
-            final BoxState state = boxes.computeIfAbsent(box, b -> new BoxState());
-            if (state.subscriptions.size() >= settings.subscriptions()) {
+            evictExpired(clock.millis(), touched);
+            final BoxState<Subscription> state = boxes.computeIfAbsent(box, b -> new BoxState<>(settings));
+            if (!state.subscribe(subscription, prefetch, 0)) {
                 subscription.error = new TooManySubscriptionsException(box, settings.subscriptions());
                 forgetIfIdle(box, state);
-            } else {
-                state.subscriptions.add(subscription);
             }
         }
         drainAll(touched);
@@ -136,16 +131,15 @@ public final class MemoryMailbox implements Mailbox {
     public CompletionStage<Void> ack(Box box, Collection<ClientTaskId> ids) {
         final Set<Subscription> touched = new LinkedHashSet<>();
         synchronized (lock) {
-            evictExpired(clock.instant(), touched);
-            final BoxState state = boxes.get(box);
+            final long now = clock.millis();
+            evictExpired(now, touched);
+            final BoxState<Subscription> state = boxes.get(box);
             if (state != null) {
-                for (ClientTaskId id : ids) {
-                    final Entry entry = state.entries.get(id);
-                    if (entry != null && entry.result() != null) {
-                        remove(box, state, id);
-                    }
-                }
-                dispatch(state, touched);
+                final List<ClientTaskId> acked = state.acknowledgeable(ids);
+                state.removed(acked);
+                acked.forEach(id -> expiries.remove(box.request(id)));
+                deliver(state, now, touched);
+                forgetIfIdle(box, state);
             }
         }
         drainAll(touched);
@@ -153,111 +147,57 @@ public final class MemoryMailbox implements Mailbox {
     }
 
     /**
-     * Puts the request at the end of both orders: of its box (delivery) and of all tasks (expiry). A result put again
-     * stays with the subscription that holds it.
+     * The request changed now: its expiry goes to the end of the order of all requests.
      */
-    private BoxState change(
-        Box box,
-        ClientTaskId id,
-        Entry entry
-    ) {
-        final BoxState state = boxes.computeIfAbsent(box, b -> new BoxState());
-        state.entries.remove(id);
-        state.entries.put(id, entry);
-        final RequestId request = box.request(id);
-        entries.remove(request);
-        entries.put(request, entry);
-        return state;
-    }
-
-    private void remove(
-        Box box,
-        BoxState state,
-        ClientTaskId id
-    ) {
-        state.entries.remove(id);
-        entries.remove(box.request(id));
-        unhold(state, id);
-        forgetIfIdle(box, state);
+    private long expiry(RequestId request, long now) {
+        final long expiresAt = now + settings.ttl().toMillis();
+        expiries.remove(request);
+        expiries.put(request, expiresAt);
+        return expiresAt;
     }
 
     /**
      * Drops the expired requests; the boxes whose subscriptions held some of them hand out the next results.
      */
-    private void evictExpired(Instant now, Set<Subscription> touched) {
-        final Set<BoxState> freed = new LinkedHashSet<>();
-        final Iterator<Map.Entry<RequestId, Entry>> it = entries.entrySet().iterator();
+    private void evictExpired(long now, Set<Subscription> touched) {
+        final Map<Box, BoxState<Subscription>> changed = new LinkedHashMap<>();
+        final Iterator<Map.Entry<RequestId, Long>> it = expiries.entrySet().iterator();
         while (it.hasNext()) {
-            final Map.Entry<RequestId, Entry> next = it.next();
-            if (next.getValue().expiresAt().isAfter(now)) {
+            final Map.Entry<RequestId, Long> next = it.next();
+            if (next.getValue() > now) {
                 break;
             }
             it.remove();
             final RequestId request = next.getKey();
             final Box box = Box.of(request);
-            final BoxState state = boxes.get(box);
-            state.entries.remove(request.id());
-            if (unhold(state, request.id())) {
-                freed.add(state);
-            }
+            final BoxState<Subscription> state = boxes.get(box);
+            state.removed(List.of(request.id()));
+            changed.put(box, state);
+        }
+        changed.forEach((box, state) -> {
+            deliver(state, now, touched);
             forgetIfIdle(box, state);
-        }
-        freed.forEach(state -> dispatch(state, touched));
+        });
     }
 
-    /**
-     * Whether a subscription held the result.
-     */
-    private boolean unhold(BoxState state, ClientTaskId id) {
-        final Subscription holder = state.holders.remove(id);
-        if (holder == null) {
-            return false;
-        }
-        holder.held.remove(id);
-        return true;
-    }
-
-    /**
-     * Hands the results of the box held by nobody, in its order, each to the subscription with the fewest held that
-     * has demand and room within its prefetch. Under the lock.
-     */
-    private void dispatch(BoxState state, Set<Subscription> touched) {
-        if (state.subscriptions.isEmpty()) {
-            return;
-        }
-        for (Map.Entry<ClientTaskId, Entry> next : state.entries.entrySet()) {
-            final TaskResult result = next.getValue().result();
-            if (result == null || state.holders.containsKey(next.getKey())) {
-                continue;
-            }
-            final Subscription taker = taker(state);
-            if (taker == null) {
-                return;
-            }
-            state.holders.put(next.getKey(), taker);
-            taker.held.add(next.getKey());
-            taker.pending.add(new Reply(next.getKey(), result));
-            taker.demand--;
-            touched.add(taker);
-        }
-    }
-
-    private void forgetIfIdle(Box box, BoxState state) {
-        if (state.entries.isEmpty() && state.subscriptions.isEmpty()) {
+    private void forgetIfIdle(Box box, BoxState<Subscription> state) {
+        if (state.isEmpty() && !state.hasSubscriptions()) {
             boxes.remove(box);
         }
     }
 
-    private static Subscription taker(BoxState state) {
-        Subscription taker = null;
-        for (Subscription subscription : state.subscriptions) {
-            if (subscription.demand > 0
-                && subscription.held.size() < subscription.prefetch
-                && (taker == null || subscription.held.size() < taker.held.size())) {
-                taker = subscription;
-            }
+    /**
+     * Hands the free results of the box to its subscriptions. Under the lock.
+     */
+    private static void deliver(
+        BoxState<Subscription> state,
+        long now,
+        Set<Subscription> touched
+    ) {
+        for (BoxState.Delivery<Subscription> delivery : state.deliver(now)) {
+            delivery.subscription().pending.add(delivery.reply());
+            touched.add(delivery.subscription());
         }
-        return taker;
     }
 
     private static void drainAll(Collection<Subscription> touched) {
@@ -265,53 +205,23 @@ public final class MemoryMailbox implements Mailbox {
     }
 
     /**
-     * Requests of a box by their ids, in the order of their last change, its subscriptions and which of them holds
-     * each result sent and not acknowledged; guarded by the lock.
-     */
-    private static final class BoxState {
-        private final LinkedHashMap<ClientTaskId, Entry> entries = new LinkedHashMap<>();
-        private final List<Subscription> subscriptions = new ArrayList<>();
-        private final Map<ClientTaskId, Subscription> holders = new HashMap<>();
-    }
-
-    /**
-     * A reservation ({@code result} is {@code null}) or a result waiting for its acknowledgement.
-     */
-    private record Entry(
-        TaskResult result,
-        Instant expiresAt
-    ) {
-    }
-
-    /**
-     * Sends the replies handed to it, within its demand. Its state is guarded by the lock of the mailbox; signals go
-     * out of the lock, one drain at a time ({@code wip}).
+     * Sends the replies handed to it; its demand, prefetch and held results are in the {@link BoxState} of its box,
+     * guarded by the lock of the mailbox. Signals go out of the lock, one drain at a time ({@code wip}).
      */
     private final class Subscription implements Flow.Subscription {
         private final Box box;
-        private final int prefetch;
         private final Flow.Subscriber<? super Reply> subscriber;
         private final AtomicInteger wip = new AtomicInteger();
-        /**
-         * Ids of the results this subscription holds: sent or about to be, not acknowledged.
-         */
-        private final Set<ClientTaskId> held = new LinkedHashSet<>();
         /**
          * Handed to this subscription and not sent yet.
          */
         private final ArrayDeque<Reply> pending = new ArrayDeque<>();
-        private long demand;
         private Throwable error;
         private boolean terminated;
         private volatile boolean started;
 
-        private Subscription(
-            Box box,
-            int prefetch,
-            Flow.Subscriber<? super Reply> subscriber
-        ) {
+        private Subscription(Box box, Flow.Subscriber<? super Reply> subscriber) {
             this.box = box;
-            this.prefetch = prefetch;
             this.subscriber = subscriber;
         }
 
@@ -325,10 +235,10 @@ public final class MemoryMailbox implements Mailbox {
                         error = new IllegalArgumentException("request must be positive: " + n);
                     }
                 } else {
-                    demand = demand + n < 0 ? Long.MAX_VALUE : demand + n;
-                    final BoxState state = boxes.get(box);
+                    final BoxState<Subscription> state = boxes.get(box);
                     if (state != null) {
-                        dispatch(state, touched);
+                        state.request(this, n);
+                        deliver(state, clock.millis(), touched);
                     }
                 }
             }
@@ -380,14 +290,12 @@ public final class MemoryMailbox implements Mailbox {
          * Leaves the box: the results it holds go to the other subscriptions. Under the lock.
          */
         private void detach(Set<Subscription> touched) {
-            final BoxState state = boxes.get(box);
-            if (state == null || !state.subscriptions.remove(this)) {
+            final BoxState<Subscription> state = boxes.get(box);
+            if (state == null || !state.unsubscribe(this)) {
                 return;
             }
-            held.forEach(state.holders::remove);
-            held.clear();
             pending.clear();
-            dispatch(state, touched);
+            deliver(state, clock.millis(), touched);
             forgetIfIdle(box, state);
         }
     }

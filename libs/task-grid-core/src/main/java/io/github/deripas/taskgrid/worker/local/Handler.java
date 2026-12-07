@@ -6,7 +6,7 @@ import io.github.deripas.taskgrid.task.Blob;
 /**
  * Does the work for a kind inside the JVM; called by the in-process worker on its executor, may block.
  * <p>
- * The outcome maps to the attempt status the same way a remote handler's gRPC status does in handler-sidecar:
+ * The outcome maps to the attempt status the same way a remote handler's gRPC status does in runner:
  * <ul>
  *   <li>returns a body - {@code DONE};</li>
  *   <li>throws {@link RetryableException} - {@code RETRY}, while attempts remain;</li>

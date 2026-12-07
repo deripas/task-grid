@@ -39,7 +39,7 @@ import java.util.concurrent.Flow;
  * themselves after a restart of the cluster, and their requests expire.
  * <p>
  * The journal keeps light data only: a body of a result is a reference to blob storage ({@link Blob.Ref}), put
- * there by the worker side (handler-sidecar with {@code INLINE_MAX=0}). A body held inline is not stored.
+ * there by the worker side (runner with {@code INLINE_MAX=0}). A body held inline is not stored.
  */
 @Slf4j
 @RequiredArgsConstructor(access = AccessLevel.PRIVATE)

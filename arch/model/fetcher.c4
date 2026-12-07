@@ -1,8 +1,8 @@
 model {
   extend crawler {
 
-    handler-sidecar = container 'handler-sidecar' {
-      description 'Next to a handler, in its pod: keeps a session with every node, grants the slots of the handler as credit by the demand of the nodes, calls the handler, puts the pages into blob storage, repeats the results until taken, drains on stop. The handler knows none of it.'
+    runner = container 'runner' {
+      description 'Next to a handler, in its pod: keeps one session with any node, grants the free slots of the handler as credit, calls the handler, puts the pages into blob storage, repeats the results until taken, drains on stop. The handler knows none of it.'
       technology 'Go'
     }
 

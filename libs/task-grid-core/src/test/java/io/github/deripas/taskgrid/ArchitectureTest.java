@@ -13,21 +13,25 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
  * Architecture rules of task-grid-core, checked by the regular build ({@code make verify}).
  * <pre>
  *   gateway  Gateway, TaskCodec - the entry of clients: reserve in the box, submit, wait on this node; the transports
- *            (gRPC, AMQP) are libraries over it; nobody sees it
+ *            (gRPC, AMQP) are libraries over it; MailboxSink - a ResultCallback of the queue that fills the boxes:
+ *            it joins the queue and the mailbox, so it is here; nobody sees it
  *         ↓
  *   queue.memory   mailbox.memory   worker.local     implementations: see only ports, nobody sees them
  *         ↓                                           (worker.local: Handler)
- *   queue.partition  Partition, PartitionEvent - event-sourced state machine of a partition, shared by the queue
- *                    engines (in-memory here, Pekko in its own library)
+ *   mailbox.box    BoxState - state machine of one box, shared by the mailbox engines (in-memory here, Pekko in its
+ *                  own library)
+ *   queue.partition  Partition, PartitionEvent - event-sourced state machine of a partition, PartitionStore - its
+ *                    store steps; shared by the queue engines (in-memory here, Pekko in its own library)
  *         ↓
  *   queue.store    TaskStore - port of the waiting tasks and their requests, kept apart from the light state of
  *                  a partition; implemented in memory here, on CQL in its own library
  *   dispatch       Dispatcher - connects a queue to a worker through their ports, nobody sees it
  *
- *   queue    TaskQueue, DelayPolicy, callbacks      worker   Worker, AttemptCallback, Assignment
+ *   queue    TaskQueue, DelayPolicy, callbacks,     worker   Worker, AttemptCallback, Assignment
+ *            Receivers (their fan-out)
  *
  *   mailbox  Mailbox, Box - results of requests by consumer until acknowledged: the way back to a client on any node;
- *            MailboxSink - a ResultCallback of the queue that fills the boxes
+ *            does not know the queue
  *
  *   task     Task, Request, Attempt, statuses, results, Blob - pure types, seen by all
  * </pre>
@@ -54,14 +58,18 @@ class ArchitectureTest {
         .layer("gateway").definedBy(BASE + ".gateway..")
         .whereLayer("gateway").mayNotBeAccessedByAnyLayer()
         .layer("mailbox").definedBy(BASE + ".mailbox")
+        .layer("mailbox.box").definedBy(BASE + ".mailbox.box..")
         .layer("mailbox.memory").definedBy(BASE + ".mailbox.memory..")
         .whereLayer("mailbox.memory").mayNotBeAccessedByAnyLayer()
-        .whereLayer("mailbox").mayOnlyBeAccessedByLayers("mailbox.memory", "gateway")
+        // public: the engines of other libraries (Pekko) run the same state machine
+        .whereLayer("mailbox.box").mayOnlyBeAccessedByLayers("mailbox.memory")
+        .whereLayer("mailbox").mayOnlyBeAccessedByLayers("mailbox.box", "mailbox.memory", "gateway")
         .whereLayer("queue.memory").mayNotBeAccessedByAnyLayer()
         .whereLayer("worker.local").mayNotBeAccessedByAnyLayer()
         .whereLayer("dispatch").mayNotBeAccessedByAnyLayer()
+        // not mailbox: the sink that joins the queue to the boxes (MailboxSink) is a part of the gateway
         .whereLayer("queue").mayOnlyBeAccessedByLayers(
-            "queue.memory", "queue.partition", "queue.store", "dispatch", "mailbox", "gateway")
+            "queue.memory", "queue.partition", "queue.store", "dispatch", "gateway")
         // public: the engines of other libraries (Pekko) run the same state machine
         .whereLayer("queue.partition").mayOnlyBeAccessedByLayers("queue.memory")
         // public: implemented by other libraries (CQL)
@@ -69,7 +77,7 @@ class ArchitectureTest {
         .whereLayer("worker").mayOnlyBeAccessedByLayers("worker.local", "dispatch")
         .whereLayer("task").mayOnlyBeAccessedByLayers(
             "queue", "worker", "dispatch", "queue.partition", "queue.store", "queue.memory", "worker.local", "mailbox",
-            "mailbox.memory", "gateway");
+            "mailbox.box", "mailbox.memory", "gateway");
 
     /**
      * Core is reusable in any environment: the JDK plus a short, explicit list of libraries.

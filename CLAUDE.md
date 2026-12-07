@@ -1,7 +1,7 @@
 # task-grid
 
 Task management core with a distributed worker pool: queue -> dispatcher -> worker -> result. Crawling is one
-application of it (`crawler-example/`). Started from the prototype `crawler-maket/services/dispatch`; moved over
+application of it (`example/crawler/`). Started from the prototype `crawler-maket/services/dispatch`; moved over
 in small steps, not 1:1.
 
 - Plan and status - [docs/roadmap.md](docs/roadmap.md)
